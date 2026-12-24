@@ -1,0 +1,24 @@
+[package]
+name = "cells"
+description = "A terminal spreadsheet for CSV files that are not really CSV files."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[[bin]]
+name = "cells"
+path = "src/main.rs"
+
+[dependencies]
+cells-core.workspace = true
+cells-parquet.workspace = true
+anyhow.workspace = true
+ratatui.workspace = true
+crossterm.workspace = true
+
+[lints]
+workspace = true

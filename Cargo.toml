@@ -1,0 +1,91 @@
+[workspace]
+resolver = "3"
+members = ["crates/cells-core", "crates/cells-parquet", "crates/cells"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/eshan/cells"
+readme = "../../README.md"
+keywords = ["csv", "parquet", "spreadsheet", "tui", "terminal"]
+categories = ["command-line-utilities", "text-processing", "visualization"]
+
+[workspace.dependencies]
+cells-core = { path = "crates/cells-core" }
+cells-parquet = { path = "crates/cells-parquet" }
+anyhow = "1.0.104"
+# Only the Arrow reader/writer and the two compressions cells offers. Everything
+# else Parquet can do is off, the way the CMake build had Arrow's options off.
+parquet = { version = "59.2.0", default-features = false, features = ["arrow", "snap", "zstd", "base64"] }
+arrow-array = "59.2.0"
+# The offsets and the null mask a list column is assembled from. Already in the
+# tree under arrow-array, which keeps them to itself.
+arrow-buffer = "59.2.0"
+arrow-schema = "59.2.0"
+ratatui = "0.30.2"
+crossterm = "0.29.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused = { level = "deny", priority = -1 }
+missing_debug_implementations = "deny"
+unreachable_pub = "deny"
+unused_qualifications = "deny"
+trivial_casts = "deny"
+trivial_numeric_casts = "deny"
+elided_lifetimes_in_paths = "deny"
+# A statement whose value is discarded is usually a mutation that was not meant
+# to be written. In a codebase where every transition returns the next state,
+# throwing one away is a bug rather than a style.
+unused_results = "deny"
+
+[workspace.lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+cargo = { level = "deny", priority = -1 }
+
+# Hand-picked out of `restriction`, which is never enabled as a group because it
+# holds lints that contradict one another. These are the ones that spell out
+# "total functions over panics" and "I/O at the edges".
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+indexing_slicing = "deny"
+exit = "deny"
+mem_forget = "deny"
+clone_on_ref_ptr = "deny"
+str_to_string = "deny"
+verbose_file_reads = "deny"
+try_err = "deny"
+if_then_some_else_none = "deny"
+empty_structs_with_brackets = "deny"
+rest_pat_in_fully_bound_structs = "deny"
+
+# Allowed back, each for a reason rather than for being loud.
+# The codebase explains what fails in prose above the signature; an `# Errors`
+# heading would say it a second time in a worse voice.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+# `tokenizer::TokenizedCsv` and `section::SectionKind` read correctly where they
+# are used, which is the only place the repetition is visible.
+module_name_repetitions = "allow"
+# Decided by the Parquet dependency tree, not by us.
+multiple_crate_versions = "allow"
+# `unused_results` above is strictly stronger: it denies discarding *any*
+# non-unit value, whether or not the function was marked. Annotating every pure
+# function - and every one of the transitions, which all return Self - would
+# restate a rule that already holds.
+must_use_candidate = "allow"
+return_self_not_must_use = "allow"
+# Directly contradicts `unreachable_pub` above, which wants exactly the
+# `pub(crate)` this one wants removed. `unreachable_pub` is the more useful of
+# the two, so it wins.
+redundant_pub_crate = "allow"
+
+[profile.release]
+lto = "thin"
+strip = true

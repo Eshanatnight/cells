@@ -1,0 +1,23 @@
+Benchmark Suite (Version:2.4.0)
+
+ENVIRONMENT
+Host:,workstation-01
+CPU:,AMD Ryzen 9 9950X
+Target Path:,/usr/local/bin/bench_runner
+Threads:,16
+
+SUMMARY
+Benchmark,Iterations,Avg_ms,Min_ms,Max_ms
+matrix_mul,100,12.4500,11.8000,13.9200
+fft_1d,250,4.1250,3.9000,4.8500
+sort_u64,500,1.7500,1.6200,2.1000
+json_parse,300,6.3300,5.9500,7.4100
+
+DETAIL
+Benchmark,Thread,Avg_ms,Samples
+matrix_mul,0,12.1000,50
+matrix_mul,1,12.8000,50
+
+Benchmark,Thread,Avg_ms,Samples
+fft_1d,0,4.0500,125
+fft_1d,1,4.2000,125

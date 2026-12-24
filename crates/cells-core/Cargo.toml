@@ -1,0 +1,18 @@
+[package]
+name = "cells-core"
+description = "Parsing, model and view state for cells. Pure: no terminal, no Parquet."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+# Deliberately empty, and it stays empty. That seam is why `--dump` and the
+# tests are possible, and it keeps rendering a pure function of the model plus
+# the state.
+[dependencies]
+
+[lints]
+workspace = true

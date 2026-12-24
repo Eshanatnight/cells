@@ -1,0 +1,21 @@
+[package]
+name = "cells-parquet"
+description = "Reads a Parquet file as the CSV it would have been, and writes one back."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+cells-core.workspace = true
+anyhow.workspace = true
+arrow-array.workspace = true
+arrow-buffer.workspace = true
+arrow-schema.workspace = true
+parquet.workspace = true
+
+[lints]
+workspace = true

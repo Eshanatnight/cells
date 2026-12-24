@@ -1,0 +1,9 @@
+build
+target
+# The sample report at the top of the tree, not the fixture of the same name
+# that the tests read out of tests/fixtures.
+/report.csv
+/random_500x250.csv
+# A global ignore of *.csv would otherwise take the test fixtures with it, and
+# the suite cannot run without them.
+!tests/fixtures/*.csv

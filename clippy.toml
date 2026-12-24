@@ -1,0 +1,18 @@
+# Interior mutability is the hidden mutable self AGENTS.md forbids, wearing a
+# different type. Denied by name because no lint covers the shape.
+disallowed-types = [
+    { path = "std::rc::Rc", reason = "shared ownership hides who may still be looking at a value" },
+    { path = "std::cell::Cell", reason = "interior mutability" },
+    { path = "std::cell::RefCell", reason = "interior mutability" },
+    { path = "std::cell::OnceCell", reason = "a cache that outlives a call" },
+    { path = "std::sync::Mutex", reason = "interior mutability" },
+    { path = "std::sync::RwLock", reason = "interior mutability" },
+    { path = "std::sync::OnceLock", reason = "a cache that outlives a call" },
+]
+
+# Tests are allowed the exceptions the library is not: a failed `unwrap` in a
+# test is the test reporting, not the program giving up.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true

@@ -1,0 +1,175 @@
+
+AMD uProf (Version:6.1.0.0)
+PERFORMANCE ANALYSIS REPORT
+
+EXECUTION
+Target Path:,/home/eshan/apps/scimark2_64static
+Command Line Arguments:,
+Working Directory:,/home/eshan
+Profile Type:,Time-based
+Profile Duration:,26.657 seconds
+
+PROFILE DETAILS
+Profile Start Time:,2026-01-01 10:00:00
+Profile End Time:,2026-01-01 10:00:27
+Sample Interval:,1.0 ms
+
+SYSTEM DETAILS
+CPU Model:,AMD EPYC
+OS:,Linux
+
+SESSION SETTINGS
+Sampling Mode:,Timer
+Callstack:,Enabled
+
+10 HOTTEST FUNCTIONS (Sort Event - CPU_TIME)
+FUNCTION,"CPU_TIME" (seconds),Module
+LU_factor,10.82,/home/eshan/apps/scimark
+MonteCarlo,5.00,/home/eshan/apps/scimark
+SOR_execute,3.00,/home/eshan/apps/scimark
+FFT_transform,2.00,/home/eshan/apps/scimark
+FFT_inverse,1.50,/home/eshan/apps/scimark
+SparseCompRow,1.20,/home/eshan/apps/scimark
+Random_next,1.00,/home/eshan/apps/scimark
+kernel_init,0.70,/home/eshan/apps/scimark
+vector_norm,0.43,/home/eshan/apps/scimark
+cleanup_fn,0.02,/home/eshan/apps/scimark
+
+MODULE SUMMARY
+Module,Samples,Percent
+/home/eshan/apps/scimark,1200,95.5
+/lib/libc.so.6,50,4.0
+/lib/libm.so.6,6,0.5
+
+PROCESS SUMMARY
+Process Name:,scimark2
+PID:,12345
+
+THREAD SUMMARY
+Main Thread:,12345
+Thread Count:,1
+
+CPU SUMMARY
+Active Cores:,1
+Total Cores:,64
+
+MEMORY SUMMARY
+Peak RSS:,16 MB
+
+EVENT SUMMARY
+Event,Source,Count
+CPU_TIME,Timer,708524
+
+ENVIRONMENT
+Env Key 1:,val_1
+Env Key 2:,val_2
+Env Key 3:,val_3
+Env Key 4:,val_4
+Env Key 5:,val_5
+Env Key 6:,val_6
+Env Key 7:,val_7
+Env Key 8:,val_8
+Env Key 9:,val_9
+Env Key 10:,val_10
+Env Key 11:,val_11
+Env Key 12:,val_12
+Env Key 13:,val_13
+Env Key 14:,val_14
+Env Key 15:,val_15
+Env Key 16:,val_16
+Env Key 17:,val_17
+
+FUNCTION SUMMARY
+Function,"CPU_TIME" (seconds),Module
+LU_factor,10.82,/home/eshan/apps/scimark
+MonteCarlo,5.00,/home/eshan/apps/scimark
+SOR_execute,3.00,/home/eshan/apps/scimark
+FFT_transform,2.00,/home/eshan/apps/scimark
+FFT_inverse,1.50,/home/eshan/apps/scimark
+SparseCompRow,1.20,/home/eshan/apps/scimark
+Random_next,1.00,/home/eshan/apps/scimark
+kernel_init,0.70,/home/eshan/apps/scimark
+vector_norm,0.43,/home/eshan/apps/scimark
+cleanup_fn,0.02,/home/eshan/apps/scimark
+
+Function Detail Data
+Function,File,Line,SourceCode,"CPU_TIME" (seconds)
+LU_factor,/src/lu.c,,/* LU_factor */,10.8200
+,,32,stmt_0_0();,0.5916
+,,78,stmt_0_1();,0.5916
+,,78,stmt_0_2();,0.5916
+,,78,stmt_0_3();,0.5916
+,,78,stmt_0_4();,0.5916
+,,78,stmt_0_5();,0.5916
+,,78,stmt_0_6();,0.5916
+,,78,stmt_0_7();,0.5916
+,,78,stmt_0_8();,0.5916
+,,78,stmt_0_9();,7.2900
+
+Function,File,Line,SourceCode,"CPU_TIME" (seconds)
+FFT_inverse,/src/fft.c,,/* FFT_inverse */,0.5916
+,,78,stmt_1_0();,0.5916
+,,78,stmt_1_1();,0.5916
+,,78,stmt_1_2();,0.5916
+,,78,stmt_1_3();,0.5916
+,,78,stmt_1_4();,0.5916
+
+Function,File,Line,SourceCode,"CPU_TIME" (seconds)
+MonteCarlo,/src/mc.c,,/* MonteCarlo */,0.5916
+,,78,stmt_2_0();,0.5916
+,,78,stmt_2_1();,0.5916
+,,78,stmt_2_2();,0.5916
+,,78,stmt_2_3();,0.5916
+,,78,stmt_2_4();,0.5916
+
+Function,File,Line,SourceCode,"CPU_TIME" (seconds)
+SOR_execute,/src/sor.c,,/* SOR_execute */,0.5916
+,,78,stmt_3_0();,0.5916
+,,78,stmt_3_1();,0.5916
+,,78,stmt_3_2();,0.5916
+,,78,stmt_3_3();,0.5916
+,,78,stmt_3_4();,0.5916
+
+Function,File,Line,SourceCode,"CPU_TIME" (seconds)
+FFT_transform,/src/fft.c,,/* FFT_transform */,0.5916
+,,78,stmt_4_0();,0.5916
+,,78,stmt_4_1();,0.5916
+,,78,stmt_4_2();,0.5916
+,,78,stmt_4_3();,0.5916
+,,78,stmt_4_4();,0.5916
+
+Function,File,Line,SourceCode,"CPU_TIME" (seconds)
+SparseCompRow,/src/sparse.c,,/* SparseCompRow */,0.5916
+,,78,stmt_5_0();,0.5916
+,,78,stmt_5_1();,0.5916
+,,79,stmt_5_2();,0.5916
+,,79,stmt_5_3();,0.5916
+,,79,stmt_5_4();,0.5916
+
+Function,File,Line,SourceCode,"CPU_TIME" (seconds)
+Random_next,/src/rand.c,,/* Random_next */,0.5916
+,,79,stmt_6_0();,0.5916
+,,79,stmt_6_1();,0.5916
+,,79,stmt_6_2();,0.5916
+,,79,stmt_6_3();,0.5916
+,,79,stmt_6_4();,0.5916
+
+Function,File,Line,SourceCode,"CPU_TIME" (seconds)
+kernel_init,/src/init.c,,/* kernel_init */,0.5916
+,,79,stmt_7_0();,0.5916
+,,79,stmt_7_1();,0.5916
+,,79,stmt_7_2();,0.5916
+,,79,stmt_7_3();,0.5916
+,,79,stmt_7_4();,0.5916
+
+Function,File,Line,SourceCode,"CPU_TIME" (seconds)
+vector_norm,/src/norm.c,,/* vector_norm */,0.0500
+,,79,stmt_8_0();,0.5916
+,,79,stmt_8_1();,0.5917
+,,79,stmt_8_2();,0.5917
+,,79,stmt_8_3();,0.5917
+,,79,stmt_8_4();,0.5917
+,,160,stmt_8_5();,0.0100
+
+Function,"CPU_TIME" (seconds)
+__sin_fma,0.0100
