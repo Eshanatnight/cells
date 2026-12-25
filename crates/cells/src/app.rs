@@ -53,6 +53,9 @@ pub(crate) struct App {
     /// What the selected block adds up to, and everything that decides the
     /// answer.
     pub(crate) measured: Option<Measured>,
+    /// Where the cursor stood when `/` opened, so `Esc` or backspacing empty
+    /// restores the view instead of leaving a preview jump behind.
+    pub(crate) search_origin: Option<Selection>,
 }
 
 /// A selection's totals, and the state they were measured against.
@@ -263,11 +266,13 @@ impl App {
     }
 
     fn open_prompt(mut self, kind: PromptKind) -> Self {
-        self.book.prompt.input = if kind == PromptKind::Search {
-            CellInput::from_text(self.book.search.clone())
+        if kind == PromptKind::Search {
+            self.search_origin = Some(self.book.active_view().selection);
+            self.book.prompt.input = CellInput::from_text(self.book.search.clone());
         } else {
-            CellInput::default()
-        };
+            self.search_origin = None;
+            self.book.prompt.input = CellInput::default();
+        }
         self.book.prompt.kind = kind;
         self.book.prompt.message = None;
         self
@@ -276,6 +281,7 @@ impl App {
     fn close_prompt(mut self) -> Self {
         self.book.prompt.kind = PromptKind::None;
         self.book.prompt.input = CellInput::default();
+        self.search_origin = None;
         self
     }
 }
@@ -376,10 +382,20 @@ fn run_command(app: App, line: &str) -> App {
 /// On a windowed sheet that is the decoded rows. Enter settles it by reading
 /// the file, so a preview that found nothing is not an answer — it is the
 /// sheet saying it has not looked yet.
+fn restore_search_origin(mut app: App) -> App {
+    if let Some(origin) = app.search_origin {
+        let mut view = app.book.active_view();
+        view.selection = origin;
+        app.book = app.book.with_view(view);
+    }
+    app
+}
+
 fn preview_search(mut app: App) -> App {
     app.book.search.clone_from(&app.book.prompt.input.text);
     if app.book.search.is_empty() {
-        return app;
+        app.book.prompt.message = None;
+        return restore_search_origin(app);
     }
     app.step(|state, grid| state.find_match(grid, 1, true))
 }
@@ -446,6 +462,8 @@ fn handle_prompt_key(app: App, key: KeyEvent) -> App {
         KeyCode::Esc => {
             if app.book.prompt.kind == PromptKind::Search {
                 app.book.search.clear();
+                app.book.prompt.message = None;
+                app = restore_search_origin(app);
             }
             return app.close_prompt();
         }
@@ -750,7 +768,7 @@ pub(crate) fn update(app: App, event: &Event) -> App {
 }
 
 pub(crate) fn open_app(book: Workbook, start: &StartUp) -> App {
-    let app = App { book, hits: HitMap::default(), quit: false, measured: None };
+    let app = App { book, ..App::default() };
     let app = if start.section == 0 {
         app
     } else {
@@ -920,7 +938,7 @@ mod tests {
         let sheet = load_any_model(path, b',').expect("the file opens");
         let book =
             make_workbook(vec![path.to_owned()]).put_sheet_model(0, sheet.model, sheet.schema);
-        App { book, hits: HitMap::default(), quit: false, measured: None }
+        App { book, ..App::default() }
     }
 
     /// Every row the next frame will draw, paired with the document row it is,
@@ -1071,7 +1089,7 @@ mod tests {
             let model = model_from_bytes(csv.as_bytes().to_vec(), b',', path.to_owned());
             book = book.put_sheet_model(index, model, None);
         }
-        App { book, hits: HitMap::default(), quit: false, measured: None }.fit(100, 30)
+        App { book, ..App::default() }.fit(100, 30)
     }
 
     #[test]
@@ -1296,6 +1314,46 @@ mod tests {
 
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(&copy_path);
+    }
+
+    #[test]
+    fn search_esc_and_backspacing_empty_restore_origin_and_clear_message() {
+        let app = csv_app(&[("s.csv", "a,b\nfoo,1\nbar,2\nbaz,3\n")]);
+        assert_eq!(app.book.active_view().selection.row, 0);
+
+        // Type "baz" (jumps preview to row 3), then Esc restores row 0.
+        let app = press(
+            app,
+            &[
+                key(KeyCode::Char('/')),
+                key(KeyCode::Char('b')),
+                key(KeyCode::Char('a')),
+                key(KeyCode::Char('z')),
+            ],
+        );
+        assert_eq!(app.book.active_view().selection.row, 3);
+        let app = press(app, &[key(KeyCode::Esc)]);
+        assert_eq!(app.book.active_view().selection.row, 0);
+        assert_eq!(app.book.search, "");
+        assert_eq!(app.book.prompt.message, None);
+
+        // Type "zzz" (shows no match), backspace to empty clears message and restores.
+        let app = press(
+            app,
+            &[
+                key(KeyCode::Char('/')),
+                key(KeyCode::Char('z')),
+                key(KeyCode::Char('z')),
+                key(KeyCode::Char('z')),
+            ],
+        );
+        assert!(app.book.prompt.message.is_some());
+        let app = press(
+            app,
+            &[key(KeyCode::Backspace), key(KeyCode::Backspace), key(KeyCode::Backspace)],
+        );
+        assert_eq!(app.book.prompt.message, None);
+        assert_eq!(app.book.active_view().selection.row, 0);
     }
 
     #[test]
