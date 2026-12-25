@@ -126,13 +126,13 @@ struct Chrome {
     first_data_y: u16,
     show_tabs: bool,
     show_prompt: bool,
+    show_scrollbar: bool,
 }
 
 fn measure_chrome(book: &Workbook, state: &ViewState, width: u16, height: u16) -> Chrome {
     let rows = book.active_model().map_or(0, |model| model.doc.row_count());
     let digits = u16::try_from((rows + 1).to_string().len()).unwrap_or(3);
     let gutter_width = digits.max(3) + 1;
-    let grid_width = width.saturating_sub(gutter_width).max(8);
     // One file needs no strip to say which file it is, so a single-file screen
     // keeps every row it had before tabs existed.
     let show_tabs = book.sheets.len() > 1;
@@ -142,13 +142,20 @@ fn measure_chrome(book: &Workbook, state: &ViewState, width: u16, height: u16) -
     // title, the tab strip when there is one, column letters, status, then
     // optionally the prompt.
     let reserved = 3 + u16::from(show_tabs) + u16::from(show_prompt);
+    let data_rows = height.saturating_sub(reserved).max(1);
+    let show_scrollbar = rows > usize::from(data_rows) && width > gutter_width + 9;
+    let grid_width = width
+        .saturating_sub(gutter_width)
+        .saturating_sub(u16::from(show_scrollbar))
+        .max(8);
     Chrome {
         gutter_width,
         grid_width,
-        data_rows: height.saturating_sub(reserved).max(1),
+        data_rows,
         first_data_y: if show_tabs { 3 } else { 2 },
         show_tabs,
         show_prompt,
+        show_scrollbar,
     }
 }
 
@@ -440,16 +447,23 @@ fn draw_grid_row(buf: &mut Buffer, area: Rect, sheet: &Sheet<'_>, row: usize, y:
 
     let range = state.selection.selected_range();
     let active = row >= range.first_row && row <= range.last_row;
-    let gutter = fit_right_cells(
-        &format!("{} ", row + 1),
-        usize::from(chrome.gutter_width).max(1),
-    );
+    let gutter_width = usize::from(chrome.gutter_width).max(1);
+    let gutter = fit_right_cells(&format!("{} ", row + 1), gutter_width);
     let gutter_style = if active {
         paint(theme, theme.gutter_active_fg, theme.gutter_active_bg)
     } else {
         paint(theme, theme.gutter_fg, theme.surface)
     };
     let mut x = put(buf, area, area.x, y, &gutter, gutter_style);
+    if chrome.gutter_width > 0 {
+        let sep_x = area.x + chrome.gutter_width - 1;
+        let sep_style = if active {
+            paint(theme, theme.gutter_active_fg, theme.gutter_active_bg)
+        } else {
+            paint(theme, theme.rule, theme.surface)
+        };
+        let _ = put(buf, area, sep_x, y, RULE, sep_style);
+    }
 
     let columns = grid.column_count();
     let mut col = window.first;
@@ -483,9 +497,17 @@ fn draw_grid_row(buf: &mut Buffer, area: Rect, sheet: &Sheet<'_>, row: usize, y:
 fn draw_label_row(buf: &mut Buffer, area: Rect, sheet: &Sheet<'_>, y: u16) {
     let Sheet { theme, grid, state, window, chrome } = *sheet;
     fill_line(buf, area, y, paint(theme, theme.text, theme.surface));
+    let columns = grid.column_count();
+    let indicator_style = paint(theme, theme.accent, theme.surface).add_modifier(Modifier::BOLD);
+    if window.first > 0 && chrome.gutter_width > 1 {
+        let _ = put(buf, area, area.x, y, "\u{25c0}", indicator_style);
+    }
+    if chrome.gutter_width > 0 {
+        let sep_x = area.x + chrome.gutter_width - 1;
+        let _ = put(buf, area, sep_x, y, RULE, fg_only(theme, theme.rule));
+    }
     let range = state.selection.selected_range();
     let mut x = area.x + chrome.gutter_width;
-    let columns = grid.column_count();
     for col in window.first..=window.last {
         if col >= columns {
             break;
@@ -501,6 +523,40 @@ fn draw_label_row(buf: &mut Buffer, area: Rect, sheet: &Sheet<'_>, y: u16) {
         let rule_x = x.saturating_add(u16::try_from(inner).unwrap_or(0));
         let _ = put(buf, area, x, y, &label, style);
         x = put(buf, area, rule_x, y, RULE, fg_only(theme, theme.rule));
+    }
+    if window.last + 1 < columns && area.width > 0 {
+        let right_edge = area.x + area.width - 1;
+        let _ = put(buf, area, right_edge, y, "\u{25b6}", indicator_style);
+    }
+}
+
+fn draw_scrollbar(
+    buf: &mut Buffer,
+    area: Rect,
+    theme: &Theme,
+    chrome: Chrome,
+    total_rows: usize,
+    row_scroll: usize,
+) {
+    let track = usize::from(chrome.data_rows);
+    if !chrome.show_scrollbar || track == 0 || total_rows <= track || area.width == 0 {
+        return;
+    }
+    let thumb = (track.saturating_mul(track) / total_rows).clamp(1, track);
+    let max_scroll = total_rows - track;
+    let offset = (row_scroll.min(max_scroll).saturating_mul(track - thumb)) / max_scroll;
+    let x = area.x + area.width - 1;
+    let track_style = paint(theme, theme.rule, theme.background);
+    let thumb_style = paint(theme, theme.text_dim, theme.background);
+    for i in 0..track {
+        let y = area.y + chrome.first_data_y + u16::try_from(i).unwrap_or(0);
+        let in_thumb = i >= offset && i < offset + thumb;
+        let (glyph, style) = if in_thumb {
+            ("\u{2503}", thumb_style)
+        } else {
+            ("\u{2502}", track_style)
+        };
+        let _ = put(buf, area, x, y, glyph, style);
     }
 }
 
@@ -1049,6 +1105,7 @@ pub(crate) fn render_frame(
             let y = area.y + chrome.first_data_y + u16::try_from(offset).unwrap_or(0);
             draw_grid_row(buf, area, &sheet, row, y);
         }
+        draw_scrollbar(buf, area, theme, chrome, rows, state.selection.row_scroll);
     }
 
     let bottom = area.y + area.height.saturating_sub(1);
@@ -1314,7 +1371,8 @@ mod tests {
                 .collect()
         };
         let header_rules = rule_positions(1);
-        assert_eq!(header_rules.len(), 3);
+        // Gutter separator plus the 3 column rules.
+        assert_eq!(header_rules.len(), 4);
         assert_eq!(rule_positions(2), header_rules);
         assert_eq!(rule_positions(3), header_rules);
         assert_eq!(rule_positions(4), header_rules);
@@ -1384,5 +1442,30 @@ mod tests {
         assert_eq!(header_cell.fg, to_color(theme.header_fg, theme.support));
         assert_eq!(header_cell.bg, to_color(theme.header_bg, theme.support));
         assert!(header_cell.modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn scroll_indicators_and_gutter_rule_render_when_clipped() {
+        let csv = "a,b,c,d,e\n1,2,3,4,5\n6,7,8,9,10\n11,12,13,14,15\n16,17,18,19,20\n21,22,23,24,25\n";
+        let book = loaded_book(&[("scroll.csv", csv)]);
+        let mut view = book.active_view();
+        view.viewport = compute_viewport(&book, &view, 20, 6);
+        view.selection.col_scroll = 1;
+        view.selection.row_scroll = 2;
+        view.selection.row = 2;
+        view.selection.col = 1;
+        let theme = default_theme(ColorSupport::TrueColor);
+        let area = Rect { x: 0, y: 0, width: 20, height: 6 };
+        let mut buf = Buffer::empty(area);
+        let _ = render_frame(&mut buf, area, &book, &view, &theme, None);
+
+        let labels = row_text(&buf, area, 1);
+        assert!(labels.contains('\u{25c0}'), "left indicator missing: {labels:?}");
+        assert!(labels.contains('\u{25b6}'), "right indicator missing: {labels:?}");
+        assert_eq!(buf.cell((3, 1)).map(ratatui::buffer::Cell::symbol), Some(RULE));
+        let thumb_count = (2..5u16)
+            .filter(|&y| buf.cell((19, y)).is_some_and(|cell| cell.symbol() == "\u{2503}"))
+            .count();
+        assert!(thumb_count >= 1);
     }
 }
