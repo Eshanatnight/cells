@@ -62,6 +62,7 @@ const BLACK: u8 = 0;
 const RED: u8 = 1;
 const GREEN: u8 = 2;
 const YELLOW: u8 = 3;
+const BLUE: u8 = 4;
 const MAGENTA: u8 = 5;
 const CYAN: u8 = 6;
 const GREY_LIGHT: u8 = 7;
@@ -130,21 +131,20 @@ pub fn default_theme(support: ColorSupport) -> Theme {
         // Listed in luminance order. The five levels have to stay apart from
         // each other, because a cell can be plain, zebra-banded, under the
         // cursor column or on the cursor row, and each of those has to be
-        // recognisable at a glance.
-        surface: ink(0x0006_0908 & 0x00FF_FFFF, BLACK),
+        // recognisable at a glance without flickering across zebra bands.
+        surface: ink(0x0006_0908, BLACK),
         background: ink(0x000A_0F0D, BLACK),
-        cursor_col_bg: ink(0x000D_1411, BLACK),
-        zebra: ink(0x0010_1815, BLACK),
-        cursor_row_bg: ink(0x0016_221D, BLACK),
+        zebra: ink(0x000E_1512, BLACK),
+        cursor_col_bg: ink(0x0013_1D19, BLACK),
+        cursor_row_bg: ink(0x0018_2520, BLACK),
         header_bg: ink(0x0012_241C, BLACK),
         rule: ink(0x001E_2A24, GREY_DARK),
         border: ink(0x002A_3A32, GREY_DARK),
         // Lighter than anything on the heat ramp and flatter than all of it,
         // because a selected block replaces the heat and has to read as one
-        // region rather than as more of it. Grey rather than green in the
-        // 16-colour build, where every shade of the ramp collapses onto the
-        // same two greens.
-        selection_bg: ink(0x002A_4740, GREY_DARK),
+        // region rather than as more of it. Blue in the 16-colour build because
+        // it is the only dark slot not shared with dimmed text or data hues.
+        selection_bg: ink(0x002A_4740, BLUE),
 
         text: if support == ColorSupport::None {
             ink(0x00FF_FFFF, WHITE)
@@ -257,5 +257,18 @@ mod tests {
         assert_eq!(upper.ansi, 10);
         assert_eq!(upper.r, 150);
         assert_eq!(upper.g, 75);
+    }
+
+    #[test]
+    fn crosshair_levels_rise_monotonically_above_zebra_and_ansi16_selection_contrasts() {
+        let theme = default_theme(ColorSupport::TrueColor);
+        let luma = |ink: Ink| u32::from(ink.r) + u32::from(ink.g) + u32::from(ink.b);
+        assert!(luma(theme.surface) < luma(theme.background));
+        assert!(luma(theme.background) < luma(theme.zebra));
+        assert!(luma(theme.zebra) < luma(theme.cursor_col_bg));
+        assert!(luma(theme.cursor_col_bg) < luma(theme.cursor_row_bg));
+
+        assert_ne!(theme.selection_bg.ansi, theme.text_dim.ansi);
+        assert_ne!(theme.selection_bg.ansi, theme.text_faint.ansi);
     }
 }
