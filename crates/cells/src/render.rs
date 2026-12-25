@@ -9,17 +9,60 @@ use std::fmt::Write as _;
 use cells_core::model::Model;
 use cells_core::theme::{ColorSupport, Ink, Theme, heat_color};
 use cells_core::types::{
-    CellAddress, CellType, classify_cell, column_label, display_width, fit_left,
-    fit_right, format_address, format_byte_size, format_fixed, format_significant,
-    trim_ascii, truncate,
+    CellAddress, CellType, classify_cell, column_label, format_address,
+    format_byte_size, format_fixed, format_significant, trim_ascii,
 };
 use cells_core::view::{CellInput, Grid, PromptKind, Totals, ViewState, Viewport};
 use cells_core::workbook::Workbook;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
+use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr};
 
 const RULE: &str = "\u{2502}";
+
+/// Terminal column width of `text`, matching how ratatui lays out cells.
+fn cell_width(text: &str) -> usize {
+    UnicodeWidthStr::width(text)
+}
+
+/// Truncates to fit within `width` terminal columns, ending with an ellipsis
+/// when text is cut.
+fn truncate_cells(text: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    if cell_width(text) <= width {
+        return text.to_owned();
+    }
+    let limit = width - 1;
+    let mut kept = String::new();
+    let mut used = 0usize;
+    for ch in text.chars() {
+        let ch_width = ch.width().unwrap_or(0);
+        if used + ch_width > limit {
+            break;
+        }
+        kept.push(ch);
+        used += ch_width;
+    }
+    kept.push('\u{2026}');
+    kept
+}
+
+/// Pads on the right to `width` terminal columns, truncating when too wide.
+fn fit_left_cells(text: &str, width: usize) -> String {
+    let body = truncate_cells(text, width);
+    let padding = width.saturating_sub(cell_width(&body));
+    format!("{body}{}", " ".repeat(padding))
+}
+
+/// Pads on the left to `width` terminal columns, truncating when too wide.
+fn fit_right_cells(text: &str, width: usize) -> String {
+    let body = truncate_cells(text, width);
+    let padding = width.saturating_sub(cell_width(&body));
+    format!("{}{body}", " ".repeat(padding))
+}
 
 /// Where each column and row landed on screen this frame.
 ///
@@ -233,21 +276,30 @@ fn cell_text<'a>(grid: &Grid<'a>, state: &'a ViewState, row: usize, col: usize) 
     }
 }
 
-/// The last `width` codepoints, so a value longer than its column can be shown
-/// from its far end.
+/// The longest suffix fitting within `width` terminal columns, so a value
+/// longer than its column can be shown from its far end.
 fn tail_by_width(text: &str, width: usize) -> &str {
-    let taken = text.chars().count().saturating_sub(width);
-    text.char_indices().nth(taken).map_or(text, |(at, _)| text.get(at..).unwrap_or(text))
+    let mut used = 0usize;
+    let mut start = text.len();
+    for (at, ch) in text.char_indices().rev() {
+        let ch_width = ch.width().unwrap_or(0);
+        if used + ch_width > width {
+            break;
+        }
+        used += ch_width;
+        start = at;
+    }
+    text.get(start..).unwrap_or(text)
 }
 
 /// A value being typed scrolls under the caret rather than hiding it, so a
 /// forty-character value stays readable in an eight-wide column.
 fn typed_body(input: &CellInput, width: usize) -> String {
     let head = input.text.get(..input.caret.min(input.text.len())).unwrap_or_default();
-    if display_width(head) < width {
-        return fit_left(&input.text, width);
+    if cell_width(head) < width {
+        return fit_left_cells(&input.text, width);
     }
-    fit_left(tail_by_width(head, width), width)
+    fit_left_cells(tail_by_width(head, width), width)
 }
 
 /// The run of columns on screen, starting wherever the horizontal scroll left
@@ -289,7 +341,7 @@ fn measure_spill(
     value: &str,
 ) -> Spill {
     let mut spill = Spill { width: grid.column_width(col), columns: 0 };
-    let wanted = display_width(value);
+    let wanted = cell_width(value);
     if classify_cell(value) == CellType::Number || wanted <= spill.width {
         return spill;
     }
@@ -323,7 +375,7 @@ fn draw_grid_row(buf: &mut Buffer, area: Rect, sheet: &Sheet<'_>, row: usize, y:
 
     let range = state.selection.selected_range();
     let active = row >= range.first_row && row <= range.last_row;
-    let gutter = fit_right(
+    let gutter = fit_right_cells(
         &format!("{} ", row + 1),
         usize::from(chrome.gutter_width).max(1),
     );
@@ -348,16 +400,17 @@ fn draw_grid_row(buf: &mut Buffer, area: Rect, sheet: &Sheet<'_>, row: usize, y:
         let inner = spill.width.max(1);
         let body = match state.input.as_ref() {
             Some(input) if typing => typed_body(input, inner),
-            _ if numeric => fit_right(value, inner),
-            _ => fit_left(value, inner),
+            _ if numeric => fit_right_cells(value, inner),
+            _ => fit_left_cells(value, inner),
         };
 
         let mut style = paint(theme, cell.foreground, cell.background);
         if cell.bold {
             style = style.add_modifier(Modifier::BOLD);
         }
-        x = put(buf, area, x, y, &body, style);
-        x = put(buf, area, x, y, RULE, fg_only(theme, theme.rule));
+        let rule_x = x.saturating_add(u16::try_from(inner).unwrap_or(0));
+        let _ = put(buf, area, x, y, &body, style);
+        x = put(buf, area, rule_x, y, RULE, fg_only(theme, theme.rule));
         col += spill.columns + 1;
     }
 }
@@ -378,9 +431,11 @@ fn draw_label_row(buf: &mut Buffer, area: Rect, sheet: &Sheet<'_>, y: u16) {
         } else {
             paint(theme, theme.gutter_fg, theme.surface)
         };
-        let label = fit_left(&column_label(col), grid.column_width(col).max(1));
-        x = put(buf, area, x, y, &label, style);
-        x = put(buf, area, x, y, RULE, fg_only(theme, theme.rule));
+        let inner = grid.column_width(col).max(1);
+        let label = fit_left_cells(&column_label(col), inner);
+        let rule_x = x.saturating_add(u16::try_from(inner).unwrap_or(0));
+        let _ = put(buf, area, x, y, &label, style);
+        x = put(buf, area, rule_x, y, RULE, fg_only(theme, theme.rule));
     }
 }
 
@@ -413,17 +468,17 @@ fn draw_title_bar(
         if model.sections.len() == 1 { "" } else { "s" }
     );
 
-    let reserved = 7 + display_width(&shape) + usize::from(dirty) * 2;
+    let reserved = 7 + cell_width(&shape) + usize::from(dirty) * 2;
     let mut name = if model.doc.path.is_empty() { "<stdin>" } else { &model.doc.path };
     let mut room = usize::from(area.width).saturating_sub(reserved).max(1);
 
-    let mut show_detail = display_width(name) + display_width(&detail) + 2 <= room;
+    let mut show_detail = cell_width(name) + cell_width(&detail) + 2 <= room;
     if !show_detail {
         name = basename(name);
-        show_detail = display_width(name) + display_width(&detail) + 2 <= room;
+        show_detail = cell_width(name) + cell_width(&detail) + 2 <= room;
     }
     if show_detail {
-        room = room.saturating_sub(display_width(&detail));
+        room = room.saturating_sub(cell_width(&detail));
     }
 
     let mut x = put(
@@ -439,7 +494,7 @@ fn draw_title_bar(
         area,
         x,
         y,
-        &format!(" {} ", truncate(name, room.saturating_sub(2).max(1))),
+        &format!(" {} ", truncate_cells(name, room.saturating_sub(2).max(1))),
         paint(theme, theme.text, theme.surface).add_modifier(Modifier::BOLD),
     );
     if dirty {
@@ -458,7 +513,7 @@ fn draw_title_bar(
     let right = area
         .x
         .saturating_add(area.width)
-        .saturating_sub(u16::try_from(display_width(&shape)).unwrap_or(0));
+        .saturating_sub(u16::try_from(cell_width(&shape)).unwrap_or(0));
     let _ = put(buf, area, right, y, &shape, paint(theme, theme.text_dim, theme.surface));
 }
 
@@ -479,7 +534,7 @@ fn tab_labels(book: &Workbook, full: bool) -> Vec<String> {
 }
 
 fn total_width(labels: &[String]) -> usize {
-    labels.iter().map(|label| display_width(label)).sum()
+    labels.iter().map(|label| cell_width(label)).sum()
 }
 
 /// Which entries the strip can hold.
@@ -509,7 +564,7 @@ fn fit_tabs(book: &Workbook, width: u16) -> TabWindow {
 
     let mut first = book.active;
     let mut last = book.active;
-    let width_of = |index: usize| labels.get(index).map_or(0, |l| display_width(l));
+    let width_of = |index: usize| labels.get(index).map_or(0, |l| cell_width(l));
     // Both ellipses are paid for up front, so widening can never cost more room
     // than the marker that says something was left out.
     let mut used = width_of(book.active) + 2;
@@ -595,7 +650,7 @@ fn draw_status_bar(
 
     let mut right = String::new();
     if !state.search.is_empty() {
-        let _ = write!(right, "/{} ", truncate(&state.search, 16));
+        let _ = write!(right, "/{} ", truncate_cells(&state.search, 16));
     }
     if !state.toggles.heatmap {
         right.push_str("heat off ");
@@ -635,7 +690,7 @@ fn draw_status_bar(
 
     // Everything but the wide middle is fixed, so the middle knows what it has.
     let spent =
-        display_width(&address) + display_width(&shape) + display_width(&right) + 6;
+        cell_width(&address) + cell_width(&shape) + cell_width(&right) + 6;
     let room = usize::from(area.width).saturating_sub(spent).max(1);
 
     // Measured once when the block changed rather than on every frame: the
@@ -645,7 +700,7 @@ fn draw_status_bar(
             || "no numbers selected".to_owned(),
             |totals| {
                 let wide = totals_text(totals, true);
-                if display_width(&wide) > room { totals_text(totals, false) } else { wide }
+                if cell_width(&wide) > room { totals_text(totals, false) } else { wide }
             },
         )
     } else if rows == 0 {
@@ -690,7 +745,7 @@ fn draw_status_bar(
     let right_x = area
         .x
         .saturating_add(area.width)
-        .saturating_sub(u16::try_from(display_width(&right)).unwrap_or(0));
+        .saturating_sub(u16::try_from(cell_width(&right)).unwrap_or(0));
     let _ = put(buf, area, right_x, y, &right, paint(theme, theme.text_dim, theme.surface));
 }
 
@@ -816,7 +871,7 @@ fn draw_help(buf: &mut Buffer, area: Rect, theme: &Theme) {
             area,
             left,
             y,
-            &fit_left(keys, 18),
+            &fit_left_cells(keys, 18),
             paint(theme, theme.header_fg, theme.surface).add_modifier(Modifier::BOLD),
         );
         let _ = put(buf, area, x, y, what, surface);
@@ -1135,5 +1190,28 @@ mod tests {
         view.selection.col = 1;
         let blocked = measure_spill(&grid, &view, window, 0, 0, grid.cell(0, 0));
         assert_eq!(blocked.columns, 0);
+    }
+
+    #[test]
+    fn wide_unicode_keeps_vertical_rules_aligned() {
+        let csv = "Name,Notes,Val\nAlvarez,plain,1\nTanaka \u{5065}\u{592a},Tokyo/\u{6771}\u{4eac},2\n";
+        let book = loaded_book(&[("unicode.csv", csv)]);
+        let mut view = book.active_view();
+        view.viewport = compute_viewport(&book, &view, 80, 12);
+        let theme = default_theme(ColorSupport::TrueColor);
+        let area = Rect { x: 0, y: 0, width: 80, height: 12 };
+        let mut buf = Buffer::empty(area);
+
+        let _ = render_frame(&mut buf, area, &book, &view, &theme, None);
+        let rule_positions = |y: u16| -> Vec<u16> {
+            (0..area.width)
+                .filter(|&x| buf.cell((x, y)).is_some_and(|cell| cell.symbol() == RULE))
+                .collect()
+        };
+        let header_rules = rule_positions(1);
+        assert_eq!(header_rules.len(), 3);
+        assert_eq!(rule_positions(2), header_rules);
+        assert_eq!(rule_positions(3), header_rules);
+        assert_eq!(rule_positions(4), header_rules);
     }
 }

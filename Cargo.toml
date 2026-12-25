@@ -25,6 +25,7 @@ arrow-buffer = "59.2.0"
 arrow-schema = "59.2.0"
 ratatui = "0.30.2"
 crossterm = "0.29.0"
+unicode-width = "0.2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
