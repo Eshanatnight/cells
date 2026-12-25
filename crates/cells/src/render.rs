@@ -566,6 +566,17 @@ fn basename(path: &str) -> &str {
     path.rsplit_once('/').map_or(path, |(_, name)| name)
 }
 
+fn format_tag(model: &Model) -> Option<String> {
+    if model.doc.columns().is_some() {
+        return Some("parquet".to_owned());
+    }
+    match model.doc.delimiter {
+        b',' => None,
+        b'\t' => Some("TSV".to_owned()),
+        other => Some(format!("delim '{}'", char::from(other))),
+    }
+}
+
 /// Budgeted rather than clipped.
 ///
 /// The grid shape is worth more than the middle of a long path, so the path
@@ -582,14 +593,18 @@ fn draw_title_bar(
 ) {
     fill_line(buf, area, y, paint(theme, theme.text, theme.surface));
     let shape = format!(" {}\u{d7}{} ", grid.row_count(), grid.column_count());
+    let tag = format_tag(model)
+        .map_or_else(String::new, |name| format!("\u{b7} {name} "));
     let detail = format!(
-        "\u{b7} {} \u{b7} {} section{} ",
+        "{tag}\u{b7} {} \u{b7} {} section{} ",
         format_byte_size(model.doc.byte_size()),
         model.sections.len(),
         if model.sections.len() == 1 { "" } else { "s" }
     );
 
-    let reserved = 7 + cell_width(&shape) + usize::from(dirty) * 2;
+    let show_shape = usize::from(area.width) >= 7 + cell_width(&shape) + 4;
+    let shape_width = if show_shape { cell_width(&shape) } else { 0 };
+    let reserved = 7 + shape_width + usize::from(dirty) * 2;
     let mut name = if model.doc.path.is_empty() { "<stdin>" } else { &model.doc.path };
     let mut room = usize::from(area.width).saturating_sub(reserved).max(1);
 
@@ -631,31 +646,44 @@ fn draw_title_bar(
     if show_detail {
         let _ = put(buf, area, x, y, &detail, paint(theme, theme.text_dim, theme.surface));
     }
-    let right = area
-        .x
-        .saturating_add(area.width)
-        .saturating_sub(u16::try_from(cell_width(&shape)).unwrap_or(0));
-    let _ = put(buf, area, right, y, &shape, paint(theme, theme.text_dim, theme.surface));
+    if show_shape {
+        let right = area
+            .x
+            .saturating_add(area.width)
+            .saturating_sub(u16::try_from(shape_width).unwrap_or(0));
+        if right >= x {
+            let _ = put(
+                buf,
+                area,
+                right,
+                y,
+                &shape,
+                paint(theme, theme.text_dim, theme.surface),
+            );
+        }
+    }
 }
 
-/// One entry per open file, numbered for the digit that jumps to it.
+/// One entry per open file, numbered for the digit that jumps to it (1-9).
 fn tab_labels(book: &Workbook, full: bool) -> Vec<String> {
     book.sheets
         .iter()
         .enumerate()
         .map(|(index, sheet)| {
-            format!(
-                " {} {}{} ",
-                index + 1,
-                if full { sheet.path.as_str() } else { basename(&sheet.path) },
-                if book.sheet_dirty(index) { " +" } else { "" }
-            )
+            let name = if full { sheet.path.as_str() } else { basename(&sheet.path) };
+            let dirty = if book.sheet_dirty(index) { " +" } else { "" };
+            if index < 9 {
+                format!(" {} {name}{dirty} ", index + 1)
+            } else {
+                format!(" {name}{dirty} ")
+            }
         })
         .collect()
 }
 
 fn total_width(labels: &[String]) -> usize {
-    labels.iter().map(|label| cell_width(label)).sum()
+    let sep = labels.len().saturating_sub(1);
+    labels.iter().map(|label| cell_width(label)).sum::<usize>() + sep
 }
 
 /// Which entries the strip can hold.
@@ -690,15 +718,15 @@ fn fit_tabs(book: &Workbook, width: u16) -> TabWindow {
     // than the marker that says something was left out.
     let mut used = width_of(book.active) + 2;
     while first > 0 || last + 1 < count {
-        let grow_right = last + 1 < count && used + width_of(last + 1) <= room;
+        let grow_right = last + 1 < count && used + 1 + width_of(last + 1) <= room;
         if grow_right {
             last += 1;
-            used += width_of(last);
+            used += 1 + width_of(last);
         }
-        let grow_left = first > 0 && used + width_of(first - 1) <= room;
+        let grow_left = first > 0 && used + 1 + width_of(first - 1) <= room;
         if grow_left {
             first -= 1;
-            used += width_of(first);
+            used += 1 + width_of(first);
         }
         if !grow_right && !grow_left {
             break;
@@ -711,19 +739,29 @@ fn draw_tab_strip(buf: &mut Buffer, area: Rect, theme: &Theme, book: &Workbook, 
     fill_line(buf, area, y, paint(theme, theme.text, theme.surface));
     let window = fit_tabs(book, area.width);
     let dim = paint(theme, theme.text_dim, theme.surface);
+    let sep = paint(theme, theme.rule, theme.surface);
 
     let mut x = area.x;
     if window.first > 0 {
         x = put(buf, area, x, y, "\u{2026}", dim);
     }
+    let single_tab = window.first == window.last;
     for index in window.first..=window.last {
         let Some(label) = window.labels.get(index) else { break };
+        if index > window.first {
+            x = put(buf, area, x, y, RULE, sep);
+        }
         let style = if index == book.active {
             paint(theme, theme.accent_text, theme.accent).add_modifier(Modifier::BOLD)
         } else {
             dim
         };
-        x = put(buf, area, x, y, label, style);
+        if single_tab && cell_width(label) > usize::from(area.width) {
+            let truncated = truncate_cells(label, usize::from(area.width));
+            x = put(buf, area, x, y, &truncated, style);
+        } else {
+            x = put(buf, area, x, y, label, style);
+        }
     }
     if window.last + 1 < book.sheets.len() {
         let _ = put(buf, area, x, y, "\u{2026}", dim);
@@ -753,6 +791,57 @@ fn totals_text(totals: &Totals, with_bounds: bool) -> String {
     text
 }
 
+/// Slices `input` around its caret so the block cursor always stays visible
+/// inside `room` terminal columns.
+fn caret_window(input: &CellInput, room: usize) -> (String, String) {
+    let budget = room.saturating_sub(1);
+    let caret = input.caret.min(input.text.len());
+    let head = display_text(input.text.get(..caret).unwrap_or_default());
+    let tail = display_text(input.text.get(caret..).unwrap_or_default());
+    let shown_head = if cell_width(&head) <= budget {
+        head.into_owned()
+    } else {
+        tail_by_width(&head, budget).to_owned()
+    };
+    let tail_room = budget.saturating_sub(cell_width(&shown_head));
+    let shown_tail = truncate_cells(&tail, tail_room);
+    (shown_head, shown_tail)
+}
+
+fn status_right(
+    model: &Model,
+    state: &ViewState,
+    rows: usize,
+    available: usize,
+) -> String {
+    let mut prefix = String::new();
+    if !state.search.is_empty() {
+        let _ = write!(prefix, "/{} ", truncate_cells(&state.search, 16));
+    }
+    if !state.toggles.heatmap {
+        prefix.push_str("heat off ");
+    }
+    let line = if rows == 0 {
+        String::new()
+    } else {
+        format!("L{} ", model.doc.line(state.selection.row))
+    };
+    let section = model.section_index_for_row(state.selection.row).map_or_else(
+        String::new,
+        |idx| format!("\u{a7}{}/{} ", idx + 1, model.sections.len()),
+    );
+    let candidates = [
+        format!("{prefix}{line}{section}? help "),
+        format!("{prefix}{line}{section}"),
+        format!("{prefix}{line}"),
+        prefix,
+    ];
+    candidates
+        .into_iter()
+        .find(|candidate| cell_width(candidate) <= available)
+        .unwrap_or_default()
+}
+
 fn draw_status_bar(
     buf: &mut Buffer,
     area: Rect,
@@ -768,21 +857,9 @@ fn draw_status_bar(
     let range = state.selection.selected_range();
     let ranged = state.selection.has_range();
     let inserting = state.input.is_some();
-
-    let mut right = String::new();
-    if !state.search.is_empty() {
-        let _ = write!(right, "/{} ", truncate_cells(&state.search, 16));
-    }
-    if !state.toggles.heatmap {
-        right.push_str("heat off ");
-    }
-    if rows != 0 {
-        let _ = write!(right, "L{} ", model.doc.line(state.selection.row));
-    }
-    if let Some(section) = model.section_index_for_row(state.selection.row) {
-        let _ = write!(right, "\u{a7}{}/{} ", section + 1, model.sections.len());
-    }
-    right.push_str("? help ");
+    let visual = !inserting && state.selection.sticky;
+    let current_cell =
+        if rows == 0 { "" } else { grid.cell(state.selection.row, state.selection.col) };
 
     let address = if ranged {
         format!(
@@ -794,9 +871,11 @@ fn draw_status_bar(
         format_address(CellAddress { col: state.selection.col, row: state.selection.row })
     };
     // The slot that names what the cursor is on doubles as the mode badge, so
-    // insert mode announces itself without costing a row.
+    // insert and visual mode announce themselves without costing a row.
     let shape = if inserting {
         "-- INSERT --".to_owned()
+    } else if visual {
+        "-- VISUAL --".to_owned()
     } else if ranged {
         format!(
             "{}\u{d7}{}",
@@ -804,14 +883,13 @@ fn draw_status_bar(
             range.last_col - range.first_col + 1
         )
     } else {
-        let value =
-            if rows == 0 { "" } else { grid.cell(state.selection.row, state.selection.col) };
-        classify_cell(value).name().to_owned()
+        classify_cell(current_cell).name().to_owned()
     };
 
-    // Everything but the wide middle is fixed, so the middle knows what it has.
-    let spent =
-        cell_width(&address) + cell_width(&shape) + cell_width(&right) + 6;
+    let fixed_left = cell_width(&address) + cell_width(&shape) + 6;
+    let right_budget = usize::from(area.width).saturating_sub(fixed_left);
+    let right = status_right(model, state, rows, right_budget);
+    let spent = fixed_left + cell_width(&right);
     let room = usize::from(area.width).saturating_sub(spent).max(1);
 
     // Measured once when the block changed rather than on every frame: the
@@ -828,7 +906,7 @@ fn draw_status_bar(
         String::new()
     } else {
         // The full, untruncated value: the reason no column ever needs widening.
-        display_text(grid.cell(state.selection.row, state.selection.col)).into_owned()
+        display_text(current_cell).into_owned()
     };
 
     let mut x = put(
@@ -839,7 +917,7 @@ fn draw_status_bar(
         &format!(" {address} "),
         paint(theme, theme.accent_text, theme.accent).add_modifier(Modifier::BOLD),
     );
-    let badge = if inserting {
+    let badge = if inserting || visual {
         paint(theme, theme.accent, theme.surface).add_modifier(Modifier::BOLD)
     } else {
         paint(theme, theme.text_faint, theme.surface)
@@ -849,25 +927,25 @@ fn draw_status_bar(
 
     let text = paint(theme, theme.text, theme.surface);
     if let Some(input) = state.input.as_ref() {
-        // The whole of what is being typed, with the caret where it actually
-        // is, which is the part a column too narrow for the value cannot show.
-        let caret = input.caret.min(input.text.len());
-        let head = input.text.get(..caret).unwrap_or_default();
-        let tail = input.text.get(caret..).unwrap_or_default();
+        // Keep the caret visible when typing a value wider than the status bar.
+        let (head, tail) = caret_window(input, room);
         x = put(buf, area, x, y, &format!(" {head}"), text);
         x = put(buf, area, x, y, "\u{2588}", paint(theme, theme.accent, theme.surface));
-        let _ = put(buf, area, x, y, tail, text);
+        let _ = put(buf, area, x, y, &tail, text);
     } else {
         let style =
             if ranged { paint(theme, theme.header_fg, theme.surface) } else { text };
-        let _ = put(buf, area, x, y, &format!(" {middle}"), style);
+        let clipped = truncate_cells(&middle, room);
+        let _ = put(buf, area, x, y, &format!(" {clipped}"), style);
     }
 
-    let right_x = area
-        .x
-        .saturating_add(area.width)
-        .saturating_sub(u16::try_from(cell_width(&right)).unwrap_or(0));
-    let _ = put(buf, area, right_x, y, &right, paint(theme, theme.text_dim, theme.surface));
+    if !right.is_empty() {
+        let right_x = area
+            .x
+            .saturating_add(area.width)
+            .saturating_sub(u16::try_from(cell_width(&right)).unwrap_or(0));
+        let _ = put(buf, area, right_x, y, &right, paint(theme, theme.text_dim, theme.surface));
+    }
 }
 
 fn draw_prompt_line(
@@ -1467,5 +1545,56 @@ mod tests {
             .filter(|&y| buf.cell((19, y)).is_some_and(|cell| cell.symbol() == "\u{2503}"))
             .count();
         assert!(thumb_count >= 1);
+    }
+
+    #[test]
+    fn status_bar_shows_visual_badge_truncates_middle_and_scrolls_caret() {
+        let long = "x".repeat(120);
+        let csv = format!("a,b\n{long},2\n");
+        let book = loaded_book(&[("s.csv", &csv)]);
+        let mut view = book.active_view();
+        view.viewport = compute_viewport(&book, &view, 60, 10);
+        view.selection.row = 1;
+        view.selection.col = 0;
+        let theme = default_theme(ColorSupport::TrueColor);
+        let area = Rect { x: 0, y: 0, width: 60, height: 10 };
+
+        let mut buf = Buffer::empty(area);
+        let _ = render_frame(&mut buf, area, &book, &view, &theme, None);
+        let status = row_text(&buf, area, area.height - 1);
+        assert!(status.contains('\u{2026}'), "long cell should ellipsize: {status:?}");
+        assert!(status.contains("? help"));
+
+        view.selection.sticky = true;
+        let mut buf = Buffer::empty(area);
+        let _ = render_frame(&mut buf, area, &book, &view, &theme, None);
+        let status = row_text(&buf, area, area.height - 1);
+        assert!(status.contains("-- VISUAL --"), "missing visual badge: {status:?}");
+
+        view.selection.sticky = false;
+        view.input = Some(CellInput { text: long.clone(), caret: long.len() });
+        let mut buf = Buffer::empty(area);
+        let _ = render_frame(&mut buf, area, &book, &view, &theme, None);
+        let status = row_text(&buf, area, area.height - 1);
+        assert!(status.contains('\u{2588}'), "caret should stay visible: {status:?}");
+    }
+
+    #[test]
+    fn title_bar_tags_non_comma_delimiter_and_tabs_separate_entries() {
+        let mut book = loaded_book(&[("a.tsv", "x\ty\n1\t2\n"), ("b.tsv", "p\tq\n3\t4\n")]);
+        if let Some(sheet) = book.sheets.get_mut(0)
+            && let Some(model) = sheet.model.as_mut()
+        {
+            model.doc.delimiter = b'\t';
+        }
+        let mut view = book.active_view();
+        view.viewport = compute_viewport(&book, &view, 80, 12);
+        let theme = default_theme(ColorSupport::TrueColor);
+        let area = Rect { x: 0, y: 0, width: 80, height: 12 };
+        let mut buf = Buffer::empty(area);
+        let _ = render_frame(&mut buf, area, &book, &view, &theme, None);
+
+        assert!(row_text(&buf, area, 0).contains("TSV"));
+        assert!(row_text(&buf, area, 1).contains(RULE));
     }
 }
