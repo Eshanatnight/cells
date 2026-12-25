@@ -779,11 +779,32 @@ fn handle_mouse(app: App, mouse: MouseEvent) -> App {
     app.step_move(move |state, grid| state.set_cursor(grid, row, col), extend)
 }
 
+fn handle_paste(mut app: App, text: &str) -> App {
+    if app.book.input.is_some() {
+        let owned = text.to_owned();
+        return app.step(move |state, _| state.insert_text(&owned));
+    }
+    if app.book.prompt.kind == PromptKind::None {
+        return app;
+    }
+    let cleaned: String = text.chars().filter(|c| !matches!(c, '\r' | '\n')).collect();
+    if cleaned.is_empty() {
+        return app;
+    }
+    let before = std::mem::take(&mut app.book.prompt.input);
+    app.book.prompt.input = before.insert_text(&cleaned);
+    if app.book.prompt.kind == PromptKind::Search {
+        return preview_search(app);
+    }
+    app
+}
+
 /// One turn of the fold: the state and an event in, the next state out.
 pub(crate) fn update(app: App, event: &Event) -> App {
     match event {
         Event::Mouse(mouse) => handle_mouse(app, *mouse),
-        Event::Key(key) if key.kind == KeyEventKind::Press => {
+        Event::Paste(text) => handle_paste(app, text),
+        Event::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
             if app.book.input.is_some() {
                 handle_insert_key(app, *key)
             } else if app.book.prompt.kind == PromptKind::None {
@@ -894,12 +915,22 @@ pub(crate) fn render_snapshot(
 pub(crate) fn run_app(book: Workbook, theme: &Theme, start: &StartUp) -> Result<()> {
     terminal::enable_raw_mode()?;
     let mut stdout = io::stdout();
-    execute!(stdout, terminal::EnterAlternateScreen, event::EnableMouseCapture)?;
+    execute!(
+        stdout,
+        terminal::EnterAlternateScreen,
+        event::EnableMouseCapture,
+        event::EnableBracketedPaste
+    )?;
 
     let result = event_loop(book, theme, start, CrosstermBackend::new(io::stdout()));
 
     terminal::disable_raw_mode()?;
-    execute!(io::stdout(), event::DisableMouseCapture, terminal::LeaveAlternateScreen)?;
+    execute!(
+        io::stdout(),
+        event::DisableBracketedPaste,
+        event::DisableMouseCapture,
+        terminal::LeaveAlternateScreen
+    )?;
     io::stdout().flush()?;
     result
 }
@@ -1506,6 +1537,37 @@ mod tests {
             }),
         );
         assert_eq!(switched.book.active, 1);
+    }
+
+    #[test]
+    fn bracketed_paste_and_key_repeat_behave_safely() {
+        let app = csv_app(&[("p.csv", "a,b\n1,2\n3,4\n5,6\n")]);
+
+        // Paste in normal mode does not fire commands like `x` or `q`.
+        let app = update(app, &Event::Paste("xq".to_owned()));
+        assert!(!app.quit);
+        assert_eq!(app.book.active_edits().get(0, 0), None);
+
+        // Repeat moves the cursor just like Press.
+        let repeat_down = Event::Key(KeyEvent::new_with_kind(
+            KeyCode::Down,
+            KeyModifiers::NONE,
+            KeyEventKind::Repeat,
+        ));
+        let app = update(app, &repeat_down);
+        assert_eq!(app.book.active_view().selection.row, 1);
+
+        // Paste in insert mode inserts text into the cell.
+        let app = press(app, &[key(KeyCode::Char('R'))]);
+        let app = update(app, &Event::Paste("pasted".to_owned()));
+        let app = press(app, &[key(KeyCode::Esc)]);
+        assert_eq!(app.book.active_edits().get(1, 0), Some("pasted"));
+
+        // Paste in prompt strips newlines and updates search preview.
+        let app = press(app, &[key(KeyCode::Char('/'))]);
+        let app = update(app, &Event::Paste("6\n".to_owned()));
+        assert_eq!(app.book.prompt.input.text, "6");
+        assert_eq!(app.book.active_view().selection.row, 3);
     }
 
     #[test]
