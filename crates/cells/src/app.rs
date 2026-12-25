@@ -908,31 +908,45 @@ pub(crate) fn render_snapshot(
     out.into_bytes()
 }
 
+/// Restores terminal state on normal exit, early error return, or unwind.
+struct TerminalGuard;
+
+impl TerminalGuard {
+    fn enter() -> Result<Self> {
+        terminal::enable_raw_mode()?;
+        let guard = Self;
+        let mut stdout = io::stdout();
+        execute!(
+            stdout,
+            terminal::EnterAlternateScreen,
+            event::EnableMouseCapture,
+            event::EnableBracketedPaste
+        )?;
+        Ok(guard)
+    }
+}
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        let mut stdout = io::stdout();
+        let _ = execute!(
+            stdout,
+            event::DisableBracketedPaste,
+            event::DisableMouseCapture,
+            terminal::LeaveAlternateScreen
+        );
+        let _ = stdout.flush();
+        let _ = terminal::disable_raw_mode();
+    }
+}
+
 /// Runs the interactive viewer until the user quits.
 ///
 /// The delimiter a tab is parsed with rides on the workbook, because a tab is
 /// parsed when it is first visited and again after every edit.
 pub(crate) fn run_app(book: Workbook, theme: &Theme, start: &StartUp) -> Result<()> {
-    terminal::enable_raw_mode()?;
-    let mut stdout = io::stdout();
-    execute!(
-        stdout,
-        terminal::EnterAlternateScreen,
-        event::EnableMouseCapture,
-        event::EnableBracketedPaste
-    )?;
-
-    let result = event_loop(book, theme, start, CrosstermBackend::new(io::stdout()));
-
-    terminal::disable_raw_mode()?;
-    execute!(
-        io::stdout(),
-        event::DisableBracketedPaste,
-        event::DisableMouseCapture,
-        terminal::LeaveAlternateScreen
-    )?;
-    io::stdout().flush()?;
-    result
+    let _guard = TerminalGuard::enter()?;
+    event_loop(book, theme, start, CrosstermBackend::new(io::stdout()))
 }
 
 fn event_loop<W: Write>(
