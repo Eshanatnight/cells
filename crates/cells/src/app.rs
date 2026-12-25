@@ -11,7 +11,7 @@ use cells_core::edit::CellEdit;
 use cells_core::document::stat_file;
 use cells_core::theme::Theme;
 use cells_core::types::{CellAddress, format_byte_size, trim_ascii};
-use cells_core::view::{CellRange, Grid, PromptKind, Selection, Totals, ViewState};
+use cells_core::view::{CellInput, CellRange, Grid, PromptKind, Selection, Totals, ViewState};
 use cells_core::workbook::Workbook;
 use cells_parquet::{
     WINDOW_ROWS, decode_window, file_byte_size, find_in_file, load_any_model,
@@ -263,8 +263,11 @@ impl App {
     }
 
     fn open_prompt(mut self, kind: PromptKind) -> Self {
-        self.book.prompt.text =
-            if kind == PromptKind::Search { self.book.search.clone() } else { String::new() };
+        self.book.prompt.input = if kind == PromptKind::Search {
+            CellInput::from_text(self.book.search.clone())
+        } else {
+            CellInput::default()
+        };
         self.book.prompt.kind = kind;
         self.book.prompt.message = None;
         self
@@ -272,7 +275,7 @@ impl App {
 
     fn close_prompt(mut self) -> Self {
         self.book.prompt.kind = PromptKind::None;
-        self.book.prompt.text.clear();
+        self.book.prompt.input = CellInput::default();
         self
     }
 }
@@ -374,7 +377,7 @@ fn run_command(app: App, line: &str) -> App {
 /// the file, so a preview that found nothing is not an answer — it is the
 /// sheet saying it has not looked yet.
 fn preview_search(mut app: App) -> App {
-    app.book.search.clone_from(&app.book.prompt.text);
+    app.book.search.clone_from(&app.book.prompt.input.text);
     if app.book.search.is_empty() {
         return app;
     }
@@ -429,18 +432,28 @@ fn run_search(app: App, direction: i32, include_current: bool) -> App {
 
 fn handle_prompt_key(app: App, key: KeyEvent) -> App {
     let mut app = app;
+    let control = key.modifiers.contains(KeyModifiers::CONTROL);
+    let edit_prompt = |app: &mut App, f: &dyn Fn(CellInput) -> CellInput| -> bool {
+        let before = std::mem::take(&mut app.book.prompt.input);
+        let unchanged = before.text.clone();
+        let after = f(before);
+        let changed = after.text != unchanged;
+        app.book.prompt.input = after;
+        changed
+    };
+    let mut changed = false;
     match key.code {
         KeyCode::Esc => {
             if app.book.prompt.kind == PromptKind::Search {
                 app.book.search.clear();
             }
-            app.close_prompt()
+            return app.close_prompt();
         }
         KeyCode::Enter => {
             let kind = app.book.prompt.kind;
-            let text = app.book.prompt.text.clone();
+            let text = app.book.prompt.input.text.clone();
             let app = app.close_prompt();
-            match kind {
+            return match kind {
                 PromptKind::Goto => app.step(|state, grid| state.goto_address(grid, &text)),
                 PromptKind::Search => {
                     let mut app = app;
@@ -449,26 +462,42 @@ fn handle_prompt_key(app: App, key: KeyEvent) -> App {
                 }
                 PromptKind::Command => run_command(app, &text),
                 PromptKind::None => app,
-            }
+            };
+        }
+        KeyCode::Left => {
+            let _ = edit_prompt(&mut app, &|input| input.move_caret(-1));
+        }
+        KeyCode::Right => {
+            let _ = edit_prompt(&mut app, &|input| input.move_caret(1));
+        }
+        KeyCode::Home => {
+            let _ = edit_prompt(&mut app, &|input| input.caret_to_edge(-1));
+        }
+        KeyCode::End => {
+            let _ = edit_prompt(&mut app, &|input| input.caret_to_edge(1));
         }
         KeyCode::Backspace => {
-            if app.book.prompt.text.pop().is_none() {
-                return app;
-            }
-            if app.book.prompt.kind == PromptKind::Search {
-                return preview_search(app);
-            }
-            app
+            changed = edit_prompt(&mut app, &CellInput::delete_back);
         }
-        KeyCode::Char(character) => {
-            app.book.prompt.text.push(character);
-            if app.book.prompt.kind == PromptKind::Search {
-                return preview_search(app);
-            }
-            app
+        KeyCode::Delete => {
+            changed = edit_prompt(&mut app, &CellInput::delete_forward);
         }
-        _ => app,
+        KeyCode::Char('w') if control => {
+            changed = edit_prompt(&mut app, &CellInput::delete_word_back);
+        }
+        KeyCode::Char('u') if control => {
+            changed = edit_prompt(&mut app, &CellInput::clear);
+        }
+        KeyCode::Char(character) if !control => {
+            let text = character.to_string();
+            changed = edit_prompt(&mut app, &|input| input.insert_text(&text));
+        }
+        _ => {}
     }
+    if changed && app.book.prompt.kind == PromptKind::Search {
+        return preview_search(app);
+    }
+    app
 }
 
 /// Committing writes what was typed and leaves insert mode.
@@ -1227,6 +1256,26 @@ mod tests {
         // Unknown command reports an error.
         let app = run_command(app, "bogus");
         assert_eq!(app.book.prompt.message.as_deref(), Some("not a command: bogus"));
+
+        // Control chars don't leak into prompt text; caret movement & Ctrl+W work.
+        let app = press(
+            app,
+            &[
+                key(KeyCode::Char(':')),
+                key_mod(KeyCode::Char('c'), KeyModifiers::CONTROL),
+                key(KeyCode::Char('w')),
+                key(KeyCode::Char(' ')),
+                key(KeyCode::Char('f')),
+                key(KeyCode::Char('o')),
+                key(KeyCode::Char('o')),
+                key(KeyCode::Left),
+                key(KeyCode::Char('x')),
+                key_mod(KeyCode::Char('w'), KeyModifiers::CONTROL),
+                key(KeyCode::Esc),
+            ],
+        );
+        assert_eq!(app.book.prompt.kind, PromptKind::None);
+        assert_eq!(app.book.prompt.input.text, "");
 
         // `:w <copy_path>` writes a new file; repeating without `!` refuses overwrite.
         let app = run_command(app, &format!("w {copy_path}"));

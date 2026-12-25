@@ -524,7 +524,7 @@ mod tests {
         state.selection.row_scroll = 1;
         state.toggles.help = true;
         state.prompt.kind = PromptKind::Goto;
-        state.prompt.text = "C4".to_owned();
+        state.prompt.input = CellInput::from_text("C4".to_owned());
         state.prompt.message = Some("no match".to_owned());
         state.viewport.data_rows = 7;
         state.search = "needle".to_owned();

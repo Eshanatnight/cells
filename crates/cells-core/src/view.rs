@@ -105,7 +105,7 @@ impl Default for Toggles {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Prompt {
     pub kind: PromptKind,
-    pub text: String,
+    pub input: CellInput,
     /// Transient feedback such as "no match".
     pub message: Option<String>,
 }
@@ -124,14 +124,82 @@ impl Default for Viewport {
     }
 }
 
-/// A cell being typed into.
+/// A single-line editable buffer with a byte-offset caret on a UTF-8 boundary.
 ///
-/// `caret` is a byte offset that always sits on a codepoint boundary, so
-/// movement and deletion step over whole characters.
+/// Shared by cell insert mode and the command/search/goto prompt line so both
+/// get identical character- and word-editing behavior.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CellInput {
     pub text: String,
     pub caret: usize,
+}
+
+impl CellInput {
+    pub const fn from_text(text: String) -> Self {
+        let caret = text.len();
+        Self { text, caret }
+    }
+
+    pub fn insert_text(self, text: &str) -> Self {
+        let at = self.caret.min(self.text.len());
+        let head = self.text.get(..at).unwrap_or_default();
+        let tail = self.text.get(at..).unwrap_or_default();
+        Self { text: format!("{head}{text}{tail}"), caret: at + text.len() }
+    }
+
+    pub fn delete_back(self) -> Self {
+        if self.caret == 0 {
+            return self;
+        }
+        let from = prev_boundary(&self.text, self.caret);
+        let head = self.text.get(..from).unwrap_or_default();
+        let tail = self.text.get(self.caret..).unwrap_or_default();
+        Self { text: format!("{head}{tail}"), caret: from }
+    }
+
+    pub fn delete_forward(self) -> Self {
+        if self.caret >= self.text.len() {
+            return self;
+        }
+        let to = next_boundary(&self.text, self.caret);
+        let head = self.text.get(..self.caret).unwrap_or_default();
+        let tail = self.text.get(to..).unwrap_or_default();
+        Self { text: format!("{head}{tail}"), caret: self.caret }
+    }
+
+    pub fn move_caret(self, direction: i32) -> Self {
+        let caret = if direction >= 0 {
+            next_boundary(&self.text, self.caret)
+        } else {
+            prev_boundary(&self.text, self.caret)
+        };
+        Self { caret, ..self }
+    }
+
+    pub fn caret_to_edge(self, direction: i32) -> Self {
+        let caret = if direction >= 0 { self.text.len() } else { 0 };
+        Self { caret, ..self }
+    }
+
+    pub fn delete_word_back(self) -> Self {
+        let bytes = self.text.as_bytes();
+        let mut at = self.caret.min(self.text.len());
+        // A continuation byte is never a space, so stepping back over bytes can
+        // only stop on a boundary.
+        while at > 0 && bytes.get(at - 1) == Some(&b' ') {
+            at -= 1;
+        }
+        while at > 0 && bytes.get(at - 1).is_some_and(|&byte| byte != b' ') {
+            at -= 1;
+        }
+        let head = self.text.get(..at).unwrap_or_default();
+        let tail = self.text.get(self.caret..).unwrap_or_default();
+        Self { text: format!("{head}{tail}"), caret: at }
+    }
+
+    pub fn clear(self) -> Self {
+        Self::default()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -785,81 +853,50 @@ impl ViewState {
     }
 
     pub fn insert_text(mut self, text: &str) -> Self {
-        let Some(input) = self.input.take() else { return self };
-        let head = input.text.get(..input.caret).unwrap_or_default();
-        let tail = input.text.get(input.caret..).unwrap_or_default();
-        self.input = Some(CellInput {
-            text: format!("{head}{text}{tail}"),
-            caret: input.caret + text.len(),
-        });
+        if let Some(input) = self.input.take() {
+            self.input = Some(input.insert_text(text));
+        }
         self
     }
 
     pub fn delete_back(mut self) -> Self {
-        let Some(input) = self.input.take() else { return self };
-        if input.caret == 0 {
-            self.input = Some(input);
-            return self;
+        if let Some(input) = self.input.take() {
+            self.input = Some(input.delete_back());
         }
-        let from = prev_boundary(&input.text, input.caret);
-        let head = input.text.get(..from).unwrap_or_default();
-        let tail = input.text.get(input.caret..).unwrap_or_default();
-        self.input = Some(CellInput { text: format!("{head}{tail}"), caret: from });
         self
     }
 
     pub fn delete_forward(mut self) -> Self {
-        let Some(input) = self.input.take() else { return self };
-        if input.caret >= input.text.len() {
-            self.input = Some(input);
-            return self;
+        if let Some(input) = self.input.take() {
+            self.input = Some(input.delete_forward());
         }
-        let to = next_boundary(&input.text, input.caret);
-        let head = input.text.get(..input.caret).unwrap_or_default();
-        let tail = input.text.get(to..).unwrap_or_default();
-        self.input = Some(CellInput { text: format!("{head}{tail}"), caret: input.caret });
         self
     }
 
     pub fn move_caret(mut self, direction: i32) -> Self {
-        let Some(input) = self.input.take() else { return self };
-        let caret = if direction >= 0 {
-            next_boundary(&input.text, input.caret)
-        } else {
-            prev_boundary(&input.text, input.caret)
-        };
-        self.input = Some(CellInput { caret, ..input });
+        if let Some(input) = self.input.take() {
+            self.input = Some(input.move_caret(direction));
+        }
         self
     }
 
     pub fn caret_to_edge(mut self, direction: i32) -> Self {
-        let Some(input) = self.input.take() else { return self };
-        let caret = if direction >= 0 { input.text.len() } else { 0 };
-        self.input = Some(CellInput { caret, ..input });
+        if let Some(input) = self.input.take() {
+            self.input = Some(input.caret_to_edge(direction));
+        }
         self
     }
 
     pub fn delete_word_back(mut self) -> Self {
-        let Some(input) = self.input.take() else { return self };
-        let bytes = input.text.as_bytes();
-        let mut at = input.caret.min(input.text.len());
-        // A continuation byte is never a space, so stepping back over bytes can
-        // only stop on a boundary.
-        while at > 0 && bytes.get(at - 1) == Some(&b' ') {
-            at -= 1;
+        if let Some(input) = self.input.take() {
+            self.input = Some(input.delete_word_back());
         }
-        while at > 0 && bytes.get(at - 1).is_some_and(|&byte| byte != b' ') {
-            at -= 1;
-        }
-        let head = input.text.get(..at).unwrap_or_default();
-        let tail = input.text.get(input.caret..).unwrap_or_default();
-        self.input = Some(CellInput { text: format!("{head}{tail}"), caret: at });
         self
     }
 
     pub fn clear_input(mut self) -> Self {
-        if self.input.is_some() {
-            self.input = Some(CellInput::default());
+        if let Some(input) = self.input.take() {
+            self.input = Some(input.clear());
         }
         self
     }

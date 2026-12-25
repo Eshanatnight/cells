@@ -973,23 +973,19 @@ fn draw_prompt_line(
         PromptKind::Search => "search",
         PromptKind::Command | PromptKind::None => ":",
     };
-    let mut x = put(
-        buf,
-        area,
-        area.x,
-        y,
-        &format!(" {label} "),
-        paint(theme, theme.accent_text, theme.header_fg).add_modifier(Modifier::BOLD),
-    );
-    x = put(
-        buf,
-        area,
-        x,
-        y,
-        &format!(" {}", state.prompt.text),
-        paint(theme, theme.text, theme.background),
-    );
-    let _ = put(buf, area, x, y, "\u{2588}", paint(theme, theme.accent, theme.background));
+    let badge_style = paint(theme, theme.accent_text, theme.header_fg).add_modifier(Modifier::BOLD);
+    let badge = if state.prompt.kind == PromptKind::Command {
+        format!(" {label}")
+    } else {
+        format!(" {label} ")
+    };
+    let mut x = put(buf, area, area.x, y, &badge, badge_style);
+    let text_room = usize::from(area.x.saturating_add(area.width).saturating_sub(x)).saturating_sub(1);
+    let (head, tail) = caret_window(&state.prompt.input, text_room);
+    let input_style = paint(theme, theme.text, theme.background);
+    x = put(buf, area, x, y, &format!(" {head}"), input_style);
+    x = put(buf, area, x, y, "\u{2588}", paint(theme, theme.accent, theme.background));
+    let _ = put(buf, area, x, y, &tail, input_style);
 }
 
 const BINDINGS: [(&str, &str); 25] = [
@@ -1320,7 +1316,7 @@ mod tests {
         // Prompt line
         view.toggles.help = false;
         view.prompt.kind = PromptKind::Goto;
-        view.prompt.text = "B2".to_owned();
+        view.prompt.input = CellInput::from_text("B2".to_owned());
         let mut buf = Buffer::empty(area);
         let _ = render_frame(&mut buf, area, &book, &view, &theme, None);
         let prompt_line = row_text(&buf, area, area.height - 2);
