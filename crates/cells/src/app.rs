@@ -717,9 +717,6 @@ fn scroll_viewport(mut app: App, delta: i32) -> App {
 }
 
 fn handle_mouse(app: App, mouse: MouseEvent) -> App {
-    let hits = app.hits.clone();
-    let before: Selection = app.book.active_view().selection;
-
     match mouse.kind {
         MouseEventKind::ScrollUp => return scroll_viewport(app, -3),
         MouseEventKind::ScrollDown => return scroll_viewport(app, 3),
@@ -729,27 +726,29 @@ fn handle_mouse(app: App, mouse: MouseEvent) -> App {
     // A drag is just an extending move: the press already left the cursor on
     // the first cell, so the anchor rule picks it up as the fixed corner.
     let dragging = matches!(mouse.kind, MouseEventKind::Drag(MouseButton::Left));
-    if !dragging
-        && app.book.input.is_none()
-        && hits.tab_y == Some(mouse.row)
-        && let Some(tab) = hits
-            .tabs
-            .iter()
-            .find(|tab| mouse.column >= tab.x && mouse.column < tab.x + tab.width)
-    {
-        return app.switch_to(tab.sheet);
+    let tab_sheet = (!dragging && app.book.input.is_none() && app.hits.tab_y == Some(mouse.row))
+        .then(|| {
+            app.hits
+                .tabs
+                .iter()
+                .find(|tab| mouse.column >= tab.x && mouse.column < tab.x + tab.width)
+                .map(|tab| tab.sheet)
+        })
+        .flatten();
+    if let Some(sheet) = tab_sheet {
+        return app.switch_to(sheet);
     }
 
-    let on_header_row = mouse.row + 1 == hits.first_data_y;
-    let in_gutter = mouse.column < hits.gutter_width;
+    let on_header_row = mouse.row + 1 == app.hits.first_data_y;
+    let in_gutter = mouse.column < app.hits.gutter_width;
     if !dragging && on_header_row && in_gutter {
         return app.step(ViewState::select_all);
     }
 
-    let offset = i32::from(mouse.row) - i32::from(hits.first_data_y);
-    let row = hits.first_row + usize::try_from(offset.max(0)).unwrap_or(0);
+    let offset = i32::from(mouse.row) - i32::from(app.hits.first_data_y);
+    let row = app.hits.first_row + usize::try_from(offset.max(0)).unwrap_or(0);
     let on_data =
-        offset >= 0 && offset < i32::from(hits.data_rows) && row < hits.row_count;
+        offset >= 0 && offset < i32::from(app.hits.data_rows) && row < app.hits.row_count;
 
     if !dragging && in_gutter {
         // The row numbers.
@@ -759,14 +758,15 @@ fn handle_mouse(app: App, mouse: MouseEvent) -> App {
         return app;
     }
 
-    let Some(hit) = hits
+    let Some(col) = app
+        .hits
         .columns
         .iter()
         .find(|column| mouse.column >= column.x && mouse.column < column.x + column.width)
+        .map(|column| column.col)
     else {
         return app;
     };
-    let col = hit.col;
     if !dragging && on_header_row {
         // The column letters.
         return app.step(move |state, grid| state.select_column(grid, col));
@@ -775,7 +775,6 @@ fn handle_mouse(app: App, mouse: MouseEvent) -> App {
         return app;
     }
     let extend = dragging || mouse.modifiers.contains(KeyModifiers::SHIFT);
-    let _ = before;
     app.step_move(move |state, grid| state.set_cursor(grid, row, col), extend)
 }
 
