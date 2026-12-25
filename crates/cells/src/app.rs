@@ -151,11 +151,14 @@ impl App {
     /// so the window is filled last.
     fn fit(self, width: u16, height: u16) -> Self {
         let mut next = self.book.active_view();
-        next.viewport = compute_viewport(&self.book, &next, width, height);
-        Self { book: self.book.with_view(next), ..self }
-            .settle()
-            .fill_window()
-            .measure_selection()
+        let viewport = compute_viewport(&self.book, &next, width, height);
+        let resized = next.viewport != viewport;
+        next.viewport = viewport;
+        let app = Self { book: self.book.with_view(next), ..self };
+        // Avoid snapping a mouse-scrolled viewport back to the cursor unless
+        // the terminal dimensions actually changed.
+        let app = if resized { app.settle() } else { app };
+        app.fill_window().measure_selection()
     }
 
     /// Totals the selected block, unless the answer already on hand is the one
@@ -701,28 +704,54 @@ fn handle_normal_key(app: App, key: KeyEvent) -> App {
     }
 }
 
+fn scroll_viewport(mut app: App, delta: i32) -> App {
+    let rows = app.book.active_model().map_or(0, |model| model.doc.row_count());
+    let mut view = app.book.active_view();
+    let page = usize::try_from(view.viewport.data_rows.max(1)).unwrap_or(1);
+    let max_scroll = rows.saturating_sub(page);
+    let moved = i64::try_from(view.selection.row_scroll).unwrap_or(0) + i64::from(delta);
+    view.selection.row_scroll =
+        usize::try_from(moved.max(0)).unwrap_or(0).min(max_scroll);
+    app.book = app.book.with_view(view);
+    app
+}
+
 fn handle_mouse(app: App, mouse: MouseEvent) -> App {
     let hits = app.hits.clone();
     let before: Selection = app.book.active_view().selection;
 
     match mouse.kind {
-        MouseEventKind::ScrollUp => {
-            return app.step_move(|s, g| s.move_cursor(g, -3, 0), false);
-        }
-        MouseEventKind::ScrollDown => {
-            return app.step_move(|s, g| s.move_cursor(g, 3, 0), false);
-        }
+        MouseEventKind::ScrollUp => return scroll_viewport(app, -3),
+        MouseEventKind::ScrollDown => return scroll_viewport(app, 3),
         MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Drag(MouseButton::Left) => {}
         _ => return app,
     }
     // A drag is just an extending move: the press already left the cursor on
     // the first cell, so the anchor rule picks it up as the fixed corner.
     let dragging = matches!(mouse.kind, MouseEventKind::Drag(MouseButton::Left));
-    let offset = i32::from(mouse.row) - i32::from(hits.first_data_y);
-    let on_data = offset >= 0 && offset < i32::from(hits.data_rows);
-    let row = hits.first_row + usize::try_from(offset.max(0)).unwrap_or(0);
+    if !dragging
+        && app.book.input.is_none()
+        && hits.tab_y == Some(mouse.row)
+        && let Some(tab) = hits
+            .tabs
+            .iter()
+            .find(|tab| mouse.column >= tab.x && mouse.column < tab.x + tab.width)
+    {
+        return app.switch_to(tab.sheet);
+    }
 
-    if !dragging && mouse.column < hits.gutter_width {
+    let on_header_row = mouse.row + 1 == hits.first_data_y;
+    let in_gutter = mouse.column < hits.gutter_width;
+    if !dragging && on_header_row && in_gutter {
+        return app.step(ViewState::select_all);
+    }
+
+    let offset = i32::from(mouse.row) - i32::from(hits.first_data_y);
+    let row = hits.first_row + usize::try_from(offset.max(0)).unwrap_or(0);
+    let on_data =
+        offset >= 0 && offset < i32::from(hits.data_rows) && row < hits.row_count;
+
+    if !dragging && in_gutter {
         // The row numbers.
         if on_data {
             return app.step(move |state, grid| state.select_row(grid, row));
@@ -738,7 +767,7 @@ fn handle_mouse(app: App, mouse: MouseEvent) -> App {
         return app;
     };
     let col = hit.col;
-    if !dragging && mouse.row + 1 == hits.first_data_y {
+    if !dragging && on_header_row {
         // The column letters.
         return app.step(move |state, grid| state.select_column(grid, col));
     }
@@ -1406,19 +1435,77 @@ mod tests {
         );
         let range = app.book.active_view().selection.selected_range();
         assert_eq!((range.first_col, range.last_col), (1, 1));
+    }
 
-        // Scroll down moves cursor by 3 rows.
-        let before_row = app.book.active_view().selection.row;
+    #[test]
+    fn mouse_wheel_preserves_selection_and_corner_tabs_work() {
+        // Scroll down moves the viewport without collapsing an active selection.
+        let mut app = csv_app(&[("scroll.csv", "a,b\n1,2\n3,4\n5,6\n7,8\n9,10\n11,12\n")]);
+        app = app.fit(80, 6);
+        let theme = cells_core::theme::default_theme(cells_core::theme::ColorSupport::None);
+        let area = Rect { x: 0, y: 0, width: 80, height: 6 };
+        let mut buf = Buffer::empty(area);
+        app.hits = render_frame(&mut buf, area, &app.book, &app.book.active_view(), &theme, None);
+        let app = app.step(|s, g| s.goto_address(g, "A1:B2"));
+        let before_scroll = app.book.active_view().selection.row_scroll;
         let app = update(
             app,
             &Event::Mouse(MouseEvent {
                 kind: MouseEventKind::ScrollDown,
-                column: col1_x,
-                row: data_y,
+                column: 5,
+                row: 3,
+                modifiers: KeyModifiers::NONE,
+            }),
+        )
+        .fit(80, 6);
+        assert!(app.book.active_view().selection.row_scroll > before_scroll);
+        assert!(app.book.active_view().selection.has_range());
+
+        // Clicking empty space below the last row is ignored.
+        let short = csv_app(&[("short.csv", "a,b\n1,2\n")]);
+        let mut short = short.fit(80, 12);
+        let area = Rect { x: 0, y: 0, width: 80, height: 12 };
+        let mut buf = Buffer::empty(area);
+        short.hits =
+            render_frame(&mut buf, area, &short.book, &short.book.active_view(), &theme, None);
+        let below_x = short.hits.columns[0].x;
+        let below_y = short.hits.first_data_y + 5;
+        let short = update(
+            short,
+            &Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: below_x,
+                row: below_y,
                 modifiers: KeyModifiers::NONE,
             }),
         );
-        assert!(app.book.active_view().selection.row > before_row);
+        assert_eq!(short.book.active_view().selection.row, 0);
+
+        // Clicking top-left corner selects all; clicking tab switches sheets.
+        let mut tabbed = csv_app(&[("one.csv", "a,b\n1,2\n"), ("two.csv", "x,y\n3,4\n")]);
+        tabbed.hits =
+            render_frame(&mut buf, area, &tabbed.book, &tabbed.book.active_view(), &theme, None);
+        let corner = update(
+            tabbed.clone(),
+            &Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: 0,
+                row: tabbed.hits.first_data_y - 1,
+                modifiers: KeyModifiers::NONE,
+            }),
+        );
+        assert!(corner.book.active_view().selection.has_range());
+        let second_tab = tabbed.hits.tabs[1];
+        let switched = update(
+            tabbed,
+            &Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: second_tab.x,
+                row: 1,
+                modifiers: KeyModifiers::NONE,
+            }),
+        );
+        assert_eq!(switched.book.active, 1);
     }
 
     #[test]

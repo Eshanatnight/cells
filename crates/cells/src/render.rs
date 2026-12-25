@@ -102,9 +102,18 @@ pub(crate) struct ColumnHit {
     pub(crate) col: usize,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct TabHit {
+    pub(crate) x: u16,
+    pub(crate) width: u16,
+    pub(crate) sheet: usize,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct HitMap {
     pub(crate) columns: Vec<ColumnHit>,
+    pub(crate) tabs: Vec<TabHit>,
+    pub(crate) tab_y: Option<u16>,
     /// Clicking inside it selects the whole row.
     pub(crate) gutter_width: u16,
     /// Measured rather than assumed, because the tab strip moves the grid down
@@ -112,6 +121,7 @@ pub(crate) struct HitMap {
     pub(crate) first_data_y: u16,
     pub(crate) data_rows: u16,
     pub(crate) first_row: usize,
+    pub(crate) row_count: usize,
 }
 
 /// How the chrome divides up the terminal.
@@ -735,11 +745,18 @@ fn fit_tabs(book: &Workbook, width: u16) -> TabWindow {
     TabWindow { labels, first, last }
 }
 
-fn draw_tab_strip(buf: &mut Buffer, area: Rect, theme: &Theme, book: &Workbook, y: u16) {
+fn draw_tab_strip(
+    buf: &mut Buffer,
+    area: Rect,
+    theme: &Theme,
+    book: &Workbook,
+    y: u16,
+) -> Vec<TabHit> {
     fill_line(buf, area, y, paint(theme, theme.text, theme.surface));
     let window = fit_tabs(book, area.width);
     let dim = paint(theme, theme.text_dim, theme.surface);
     let sep = paint(theme, theme.rule, theme.surface);
+    let mut tab_hits = Vec::new();
 
     let mut x = area.x;
     if window.first > 0 {
@@ -756,16 +773,19 @@ fn draw_tab_strip(buf: &mut Buffer, area: Rect, theme: &Theme, book: &Workbook, 
         } else {
             dim
         };
+        let start_x = x;
         if single_tab && cell_width(label) > usize::from(area.width) {
             let truncated = truncate_cells(label, usize::from(area.width));
             x = put(buf, area, x, y, &truncated, style);
         } else {
             x = put(buf, area, x, y, label, style);
         }
+        tab_hits.push(TabHit { x: start_x, width: x.saturating_sub(start_x), sheet: index });
     }
     if window.last + 1 < book.sheets.len() {
         let _ = put(buf, area, x, y, "\u{2026}", dim);
     }
+    tab_hits
 }
 
 /// The five numbers, widest form first.
@@ -1142,19 +1162,24 @@ pub(crate) fn render_frame(
         book.sheet_dirty(book.active),
         area.y,
     );
-    if chrome.show_tabs {
-        draw_tab_strip(buf, area, theme, book, area.y + 1);
-    }
+    let (tabs, tab_y) = if chrome.show_tabs {
+        (draw_tab_strip(buf, area, theme, book, area.y + 1), Some(area.y + 1))
+    } else {
+        (Vec::new(), None)
+    };
     let sheet = Sheet { theme, grid: &grid, state, window, chrome };
     draw_label_row(buf, area, &sheet, area.y + chrome.first_data_y - 1);
 
     let rows = grid.row_count();
     let mut hits = HitMap {
         columns: Vec::new(),
+        tabs,
+        tab_y,
         gutter_width: chrome.gutter_width,
         first_data_y: chrome.first_data_y,
         data_rows: chrome.data_rows,
         first_row: state.selection.row_scroll,
+        row_count: rows,
     };
     let mut x = chrome.gutter_width;
     for col in window.first..=window.last {
