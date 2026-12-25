@@ -963,7 +963,7 @@ mod tests {
 
         let hits = render_frame(&mut buf, area, &book, &view, &theme, None);
         assert_eq!(hits.first_data_y, 2);
-        assert!(hits.columns.is_empty());
+        assert_eq!(hits.columns, []);
 
         let screen: String = (0..area.height).map(|y| row_text(&buf, area, y)).collect();
         assert!(screen.contains("this file has no rows"));

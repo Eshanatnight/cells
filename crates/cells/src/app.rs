@@ -1114,7 +1114,7 @@ mod tests {
 
         // 3rd Esc clears search
         app = press(app, &[key(KeyCode::Esc)]);
-        assert!(app.book.search.is_empty());
+        assert_eq!(app.book.search, "");
         assert_eq!(app.book.prompt.message.as_deref(), Some("notice"));
 
         // 4th Esc clears prompt message

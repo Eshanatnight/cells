@@ -456,9 +456,9 @@ mod tests {
 
         // A row the window does not hold reads empty, which is what an
         // out-of-range coordinate has always given.
-        assert!(doc.cell(3, 0).is_empty());
-        assert!(doc.cell(6, 0).is_empty());
-        assert!(doc.cell(4, 9).is_empty());
+        assert_eq!(doc.cell(3, 0), "");
+        assert_eq!(doc.cell(6, 0), "");
+        assert_eq!(doc.cell(4, 9), "");
     }
 
     #[test]
@@ -487,7 +487,7 @@ mod tests {
         // It has no bytes of its own, so nothing that splices source can run
         // against it and everything that would has to say so rather than
         // quietly rewrite the file as an empty one.
-        assert!(doc.source().is_empty());
+        assert_eq!(doc.source(), []);
         assert_eq!(doc.cell_source(1, 0), None);
         assert_eq!(doc.row_source_end(1), None);
         assert!(!doc.cell_quoted(1, 0));
@@ -547,8 +547,8 @@ mod tests {
         let doc = parse("\"LU_factor\",,,,10.8200\n");
         assert_eq!(doc.field_count(0), 5);
         assert_eq!(doc.cell(0, 0), "LU_factor");
-        assert!(doc.cell(0, 1).is_empty());
-        assert!(doc.cell(0, 3).is_empty());
+        assert_eq!(doc.cell(0, 1), "");
+        assert_eq!(doc.cell(0, 3), "");
         assert_eq!(doc.cell(0, 4), "10.8200");
         assert_eq!(doc.non_empty_count(0), 2);
     }
@@ -563,7 +563,7 @@ mod tests {
         assert_eq!(doc.max_field_count, 3);
         // Reading past the end of a short row yields an empty cell, not an
         // error.
-        assert!(doc.cell(1, 2).is_empty());
+        assert_eq!(doc.cell(1, 2), "");
     }
 
     #[test]

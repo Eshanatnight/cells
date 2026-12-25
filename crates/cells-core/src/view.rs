@@ -1052,7 +1052,7 @@ mod tests {
     fn blank_lines_are_rows_of_their_own() {
         let session = Session::open("report.csv");
         assert!(session.model.doc.row_blank(0));
-        assert!(session.cell(0, 0).is_empty());
+        assert_eq!(session.cell(0, 0), "");
     }
 
     #[test]
@@ -1510,7 +1510,7 @@ mod tests {
         let session = Session::open("report.csv")
             .apply(|state, _| state.clear_range())
             .apply(|state, grid| state.set_cursor(grid, 107, 4));
-        assert!(session.cell(107, 4).is_empty());
+        assert_eq!(session.cell(107, 4), "");
         let session = session.apply(|state, grid| state.extend_to_run_edge(grid, 1, 0));
         assert_eq!(session.state.selection.row, 108);
         assert_eq!(session.cell(108, 4), "CPU_TIME (seconds)");

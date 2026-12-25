@@ -271,7 +271,7 @@ mod tests {
     fn parse_arguments_handles_help_and_requires_file_otherwise() {
         let help = parse_arguments(&args(&["--help"])).expect("help succeeds without file");
         assert!(help.help);
-        assert!(help.paths.is_empty());
+        assert_eq!(help.paths, Vec::<String>::new());
 
         let short_help = parse_arguments(&args(&["-h"])).expect("-h succeeds");
         assert!(short_help.help);

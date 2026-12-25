@@ -119,7 +119,7 @@ impl Workbook {
     /// stays the only copy.
     pub fn active_view(&self) -> ViewState {
         ViewState {
-            selection: self.sheets.get(self.active).map(|sheet| sheet.cursor).unwrap_or_default(),
+            selection: self.sheets.get(self.active).map_or_default(|sheet| sheet.cursor),
             toggles: self.toggles,
             prompt: self.prompt.clone(),
             viewport: self.viewport,
@@ -380,11 +380,10 @@ mod tests {
     /// The bytes a save would write, which is where a splice happens now.
     fn source_of(book: &Workbook) -> String {
         book.active_model()
-            .map(|model| {
+            .map_or_default(|model| {
                 let spliced = splice_cells(&model.doc, book.active_edits().as_slice());
                 String::from_utf8_lossy(&spliced).into_owned()
             })
-            .unwrap_or_default()
     }
 
     /// Mirrors the event loop: derive the active view and the overlay, run one
@@ -428,8 +427,7 @@ mod tests {
     /// What a cell reads as now, which is the overlay before the document.
     fn cell_of(book: &Workbook, row: usize, col: usize) -> String {
         book.active_model()
-            .map(|model| book.active_edits().cell(&model.doc, row, col).to_owned())
-            .unwrap_or_default()
+            .map_or_default(|model| book.active_edits().cell(&model.doc, row, col).to_owned())
     }
 
     #[test]
@@ -613,7 +611,7 @@ mod tests {
     fn typing_what_the_cell_already_holds_is_not_a_change() {
         let book = commit(type_text(one_file("a,b\n"), "a"));
         assert!(!book.sheet_dirty(0));
-        assert!(book.sheets[0].history.records.is_empty());
+        assert_eq!(book.sheets[0].history.records, []);
     }
 
     #[test]
@@ -767,7 +765,7 @@ mod tests {
 
         let fresh = view.begin_insert(&grid, false);
         let input = fresh.input.expect("insert mode is on");
-        assert!(input.text.is_empty());
+        assert_eq!(input.text, "");
         assert_eq!(input.caret, 0);
     }
 

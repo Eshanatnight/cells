@@ -542,7 +542,7 @@ mod tests {
         // A key with no value keeps its row rather than being mistaken for a
         // banner.
         assert_eq!(cell_text(&model, execution, 1, 0), "Command Line Arguments:");
-        assert!(cell_text(&model, execution, 1, 1).is_empty());
+        assert_eq!(cell_text(&model, execution, 1, 1), "");
     }
 
     #[test]
@@ -583,8 +583,8 @@ mod tests {
         let model = load_fixture("report.csv");
         let detail = section_named(&model, "Function Detail Data");
         assert_eq!(cell_text(&model, detail, 0, 0), "LU_factor");
-        assert!(cell_text(&model, detail, 3, 0).is_empty());
-        assert!(cell_text(&model, detail, 3, 1).is_empty());
+        assert_eq!(cell_text(&model, detail, 3, 0), "");
+        assert_eq!(cell_text(&model, detail, 3, 1), "");
     }
 
     #[test]
@@ -619,7 +619,7 @@ mod tests {
     fn a_neighbouring_key_makes_a_colon_a_key() {
         let model = parse_csv("Arguments:\nDirectory:,/tmp\n");
         assert_eq!(model.sections.len(), 1);
-        assert!(model.sections[0].title.is_empty());
+        assert_eq!(model.sections[0].title, "");
         assert_eq!(model.sections[0].kind, SectionKind::KeyValue);
         assert_eq!(model.sections[0].row_count(), 2);
     }

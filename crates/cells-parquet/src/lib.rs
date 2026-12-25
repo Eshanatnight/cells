@@ -1797,7 +1797,7 @@ mod tests {
             columns.file_bytes,
             file_byte_size(&fixture_path("report.parquet")).unwrap_or(0)
         );
-        assert!(load.model.doc.source().is_empty());
+        assert_eq!(load.model.doc.source(), []);
 
         // Five rows is fewer than a window, so this one is the whole file and
         // covers every row the grid can ask for.
@@ -1822,8 +1822,8 @@ mod tests {
         // The header is outside the window and still readable.
         assert_eq!(moved.doc.cell(0, 0), "function");
         // Everything else is a row nobody asked to see.
-        assert!(moved.doc.cell(1, 0).is_empty());
-        assert!(moved.doc.cell(5, 0).is_empty());
+        assert_eq!(moved.doc.cell(1, 0), "");
+        assert_eq!(moved.doc.cell(5, 0), "");
 
         // Past the end is a short window rather than a failure.
         let tail = decode_window(&path, &schema, 5, 64).expect("the window decodes");
@@ -2557,7 +2557,7 @@ mod tests {
         let again = load_any_model(&out, b',').expect("the file reads back");
 
         check_same_cells(&source, &again.model);
-        let columns = again.schema.map(|s| s.columns).unwrap_or_default();
+        let columns = again.schema.map_or_default(|s| s.columns);
         assert_eq!(columns.get(1).copied(), Some(one(ColumnType::Int64)));
         assert_eq!(columns.get(3).copied(), Some(one(ColumnType::Bool)));
         let _ = fs::remove_file(&out);
