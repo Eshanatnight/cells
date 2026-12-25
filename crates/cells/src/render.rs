@@ -8,6 +8,7 @@ use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use cells_core::model::Model;
+use cells_core::section::SectionKind;
 use cells_core::theme::{ColorSupport, Ink, Theme, heat_color};
 use cells_core::types::{
     CellAddress, CellType, classify_cell, column_label, format_address,
@@ -226,10 +227,34 @@ fn foreground_for_cell(theme: &Theme, value: &str) -> Ink {
     }
 }
 
+/// Visual role of a document row, derived from the detected sections.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowRole {
+    Data,
+    Header,
+    Banner,
+}
+
+fn row_role(model: &Model, row: usize) -> RowRole {
+    let Some(section) = model.section_for_row(row) else {
+        return RowRole::Data;
+    };
+    if section.header_row == Some(row) {
+        RowRole::Header
+    } else if section.kind == SectionKind::TitleOnly
+        || (!section.title.is_empty() && row == section.first_row)
+    {
+        RowRole::Banner
+    } else {
+        RowRole::Data
+    }
+}
+
 /// Which colours a data cell gets.
 ///
 /// Precedence runs from the most specific signal to the least: the cursor, then
-/// a search hit, then the heatmap, then the crosshair, then the zebra band.
+/// a search hit, then the selection, then header/banner emphasis, then the
+/// heatmap, then the crosshair, then the zebra band.
 struct CellPaint {
     background: Ink,
     foreground: Ink,
@@ -243,6 +268,7 @@ fn paint_cell(
     value: &str,
     row: usize,
     col: usize,
+    role: RowRole,
 ) -> CellPaint {
     let foreground = foreground_for_cell(theme, value);
 
@@ -267,6 +293,13 @@ fn paint_cell(
     {
         return CellPaint { background: theme.selection_bg, foreground, bold: false };
     }
+    if role == RowRole::Header {
+        return CellPaint {
+            background: theme.header_bg,
+            foreground: theme.header_fg,
+            bold: true,
+        };
+    }
     if state.toggles.heatmap
         && let Some(heat) = grid.heat_fraction(row, col)
     {
@@ -281,6 +314,9 @@ fn paint_cell(
     } else {
         theme.background
     };
+    if role == RowRole::Banner {
+        return CellPaint { background, foreground: theme.header_fg, bold: true };
+    }
     CellPaint { background, foreground, bold: false }
 }
 
@@ -398,7 +434,9 @@ struct Sheet<'a> {
 
 fn draw_grid_row(buf: &mut Buffer, area: Rect, sheet: &Sheet<'_>, row: usize, y: u16) {
     let Sheet { theme, grid, state, window, chrome } = *sheet;
-    fill_line(buf, area, y, paint(theme, theme.text, theme.background));
+    let role = row_role(grid.model, row);
+    let row_bg = if role == RowRole::Header { theme.header_bg } else { theme.background };
+    fill_line(buf, area, y, paint(theme, theme.text, row_bg));
 
     let range = state.selection.selected_range();
     let active = row >= range.first_row && row <= range.last_row;
@@ -418,7 +456,7 @@ fn draw_grid_row(buf: &mut Buffer, area: Rect, sheet: &Sheet<'_>, row: usize, y:
     while col <= window.last && col < columns {
         let value = cell_text(grid, state, row, col);
         let spill = measure_spill(grid, state, window, row, col, value);
-        let cell = paint_cell(theme, grid, state, value, row, col);
+        let cell = paint_cell(theme, grid, state, value, row, col, role);
 
         // A number right-aligns, but a number being typed would shuffle
         // sideways on every keystroke, so text under the caret stays left.
@@ -1322,5 +1360,29 @@ mod tests {
         assert!(screen.contains("\u{256f}"));
         assert!(screen.contains("quit"));
         assert!(screen.contains("Esc or ? to close"));
+    }
+
+    #[test]
+    fn header_and_banner_rows_use_header_palette() {
+        let csv = "TITLE\n\ncol_a,col_b\n1,2\n";
+        let book = loaded_book(&[("hdr.csv", csv)]);
+        let mut view = book.active_view();
+        view.viewport = compute_viewport(&book, &view, 60, 12);
+        // Move cursor off rows 0 and 2 so we inspect their own styling.
+        view.selection.row = 3;
+        view.selection.col = 0;
+        let theme = default_theme(ColorSupport::TrueColor);
+        let area = Rect { x: 0, y: 0, width: 60, height: 12 };
+        let mut buf = Buffer::empty(area);
+        let _ = render_frame(&mut buf, area, &book, &view, &theme, None);
+
+        let banner_cell = buf.cell((4, 2)).expect("banner cell");
+        assert_eq!(banner_cell.fg, to_color(theme.header_fg, theme.support));
+        assert!(banner_cell.modifier.contains(Modifier::BOLD));
+
+        let header_cell = buf.cell((4, 4)).expect("header cell");
+        assert_eq!(header_cell.fg, to_color(theme.header_fg, theme.support));
+        assert_eq!(header_cell.bg, to_color(theme.header_bg, theme.support));
+        assert!(header_cell.modifier.contains(Modifier::BOLD));
     }
 }
