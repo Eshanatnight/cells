@@ -820,48 +820,52 @@ fn draw_prompt_line(
     let _ = put(buf, area, x, y, "\u{2588}", paint(theme, theme.accent, theme.background));
 }
 
-const BINDINGS: [(&str, &str); 23] = [
-    ("arrows / h j k l", "move the cursor"),
-    ("PgUp PgDn", "page up and down"),
-    ("Home / End", "first / last column of the row"),
-    ("< / >", "first / last cell of the sheet"),
-    ("g", "go to C4, or select C4:E9"),
-    ("[ / ]", "previous / next block of the file"),
-    ("{ / }", "previous / next open file"),
-    ("1 - 9", "go straight to that open file"),
-    ("v", "start selecting; move to extend, Esc to drop"),
-    ("shift + arrows", "extend the selection"),
-    ("ctrl + shift + arrow", "extend to the end of the run"),
-    ("c", "select this column within this block"),
-    ("ctrl + a", "select the whole sheet"),
-    ("/  then n / N", "search, next match, previous match"),
-    ("Esc", "clear the selection, the search or the prompt"),
-    ("H", "heatmap tint on numeric columns"),
-    ("i", "type into this cell, keeping what is there"),
-    ("R", "type into this cell, replacing what is there"),
-    ("x", "empty this cell, or every cell selected"),
-    ("u  /  ctrl + r", "undo, redo"),
-    (":w  :q  :wq", "write, quit, both; add ! to force"),
-    ("?", "this help"),
+const BINDINGS: [(&str, &str); 25] = [
+    ("arrows / hjkl", "move cursor"),
+    ("PgUp / PgDn", "page (+ Shift)"),
+    ("Home / End", "row edge (+ Shift)"),
+    ("< / >", "sheet start / end"),
+    ("g", "goto C4 / C4:E9"),
+    ("[ ] / Tab", "prev / next block"),
+    ("{ / }", "prev / next file"),
+    ("1 - 9", "jump to open file"),
+    ("v", "visual select"),
+    ("Shift+arrows", "extend selection"),
+    ("Ctrl+Shift+\u{2191}\u{2193}", "extend to run edge"),
+    ("c", "block column"),
+    ("Ctrl+a", "select whole sheet"),
+    ("/  n / N", "search / next / prev"),
+    ("i", "edit cell (keep)"),
+    ("R", "replace cell"),
+    ("x", "clear cell(s)"),
+    ("u / Ctrl+r", "undo / redo"),
+    ("H", "toggle heatmap"),
+    (":w :q :wq", "save / quit (! force)"),
+    ("Esc", "help/sel/search/msg"),
+    ("mouse click", "cell / row / col"),
+    ("drag / wheel", "select / scroll"),
+    ("?", "toggle help"),
     ("q", "quit"),
 ];
 
-const NOTES: [&str; 8] = [
-    "",
-    " Text runs on over the empty cells to its right.",
-    " The status bar shows the whole cell, or the totals",
-    " of a selection. Cells that are not numbers are skipped.",
-    "",
-    " While typing: Esc keeps what you typed, Enter and Tab",
-    " keep it and move on, and u takes it back. A save leaves",
-    " every byte you did not touch exactly as it was.",
+const NOTES: [&str; 4] = [
+    "Text spills over empty cells; status shows full value or totals.",
+    "Insert: Esc keep, Enter/Tab move, \u{2190}\u{2192}/Home/End, Ctrl+W, Ctrl+U.",
+    "Saves leave untouched CSV bytes exactly as they were on disk.",
+    "Press Esc or ? to close this help.",
 ];
 
 fn draw_help(buf: &mut Buffer, area: Rect, theme: &Theme) {
-    let lines = BINDINGS.len() + NOTES.len() + 4;
-    let inner_width = 58usize;
+    let two_col = area.width >= 76;
+    let binding_rows = if two_col { BINDINGS.len().div_ceil(2) } else { BINDINGS.len() };
+    // top border, title, spacer, bindings, spacer, notes, bottom border.
+    let total_lines = binding_rows + NOTES.len() + 5;
+    let inner_width = if two_col { 74usize } else { 42usize };
     let width = u16::try_from(inner_width + 2).unwrap_or(area.width).min(area.width);
-    let height = u16::try_from(lines).unwrap_or(area.height).min(area.height);
+    let height = u16::try_from(total_lines).unwrap_or(area.height).min(area.height);
+    if width < 4 || height < 4 {
+        return;
+    }
     let box_area = Rect {
         x: area.x + (area.width.saturating_sub(width)) / 2,
         y: area.y + (area.height.saturating_sub(height)) / 2,
@@ -874,38 +878,72 @@ fn draw_help(buf: &mut Buffer, area: Rect, theme: &Theme) {
     let border = paint(theme, theme.border, theme.surface);
     let horizontal = "\u{2500}".repeat(usize::from(width.saturating_sub(2)));
     let bottom = box_area.y + height - 1;
+    let inner_right = box_area.x + width - 1;
+    let inner_area = Rect {
+        x: box_area.x + 1,
+        y: box_area.y + 1,
+        width: width.saturating_sub(2),
+        height: height.saturating_sub(2),
+    };
     let _ = put(buf, area, box_area.x, box_area.y, &format!("\u{256d}{horizontal}\u{256e}"), border);
     let _ = put(buf, area, box_area.x, bottom, &format!("\u{2570}{horizontal}\u{256f}"), border);
     for y in box_area.y + 1..bottom {
         let _ = put(buf, area, box_area.x, y, "\u{2502}", border);
-        let _ = put(buf, area, box_area.x + width - 1, y, "\u{2502}", border);
+        let _ = put(buf, area, inner_right, y, "\u{2502}", border);
     }
 
-    let left = box_area.x + 1;
-    let mut y = box_area.y + 1;
+    let key_style = paint(theme, theme.header_fg, theme.surface).add_modifier(Modifier::BOLD);
+    let left = inner_area.x + 1;
+    let mut y = inner_area.y;
+    if y >= bottom {
+        return;
+    }
     let _ = put(
         buf,
-        area,
+        inner_area,
         left,
         y,
-        " Keys ",
+        "Keys",
         paint(theme, theme.accent, theme.surface).add_modifier(Modifier::BOLD),
     );
     y += 2;
-    for &(keys, what) in &BINDINGS {
-        let x = put(
-            buf,
-            area,
-            left,
-            y,
-            &fit_left_cells(keys, 18),
-            paint(theme, theme.header_fg, theme.surface).add_modifier(Modifier::BOLD),
-        );
-        let _ = put(buf, area, x, y, what, surface);
-        y += 1;
+
+    let draw_binding = |buf: &mut Buffer, col_x: u16, row_y: u16, entry: (&str, &str)| {
+        let x = put(buf, inner_area, col_x, row_y, &fit_left_cells(entry.0, 15), key_style);
+        let _ = put(buf, inner_area, x, row_y, entry.1, surface);
+    };
+
+    if two_col {
+        let right_col = left + 37;
+        for row in 0..binding_rows {
+            if y >= bottom {
+                return;
+            }
+            if let Some(&entry) = BINDINGS.get(row) {
+                draw_binding(buf, left, y, entry);
+            }
+            if let Some(&entry) = BINDINGS.get(row + binding_rows) {
+                draw_binding(buf, right_col, y, entry);
+            }
+            y += 1;
+        }
+    } else {
+        for &entry in &BINDINGS {
+            if y >= bottom {
+                return;
+            }
+            draw_binding(buf, left, y, entry);
+            y += 1;
+        }
     }
+
+    y += 1;
+    let note_style = paint(theme, theme.text_dim, theme.surface);
     for note in NOTES {
-        let _ = put(buf, area, left, y, note, paint(theme, theme.text_dim, theme.surface));
+        if y >= bottom {
+            return;
+        }
+        let _ = put(buf, inner_area, left, y, note, note_style);
         y += 1;
     }
 }
@@ -1102,7 +1140,9 @@ mod tests {
         let mut buf = Buffer::empty(area);
         let _ = render_frame(&mut buf, area, &book, &view, &theme, None);
         let screen: String = (0..area.height).map(|y| row_text(&buf, area, y)).collect();
-        assert!(screen.contains(" Keys "));
+        assert!(screen.contains("Keys"));
+        assert!(screen.contains("quit"));
+        assert!(screen.contains("Tab"));
 
         // Prompt line
         view.toggles.help = false;
@@ -1263,5 +1303,24 @@ mod tests {
         assert!(row_line.contains("one\u{21b5}two"));
         let status = row_text(&buf, area, area.height - 1);
         assert!(status.contains("one\u{21b5}two"));
+    }
+
+    #[test]
+    fn help_overlay_fits_in_80x24_without_clipping_bottom_border() {
+        let book = loaded_book(&[("h.csv", "a,b\n1,2\n")]);
+        let mut view = book.active_view();
+        view.viewport = compute_viewport(&book, &view, 80, 24);
+        view.toggles.help = true;
+        let theme = default_theme(ColorSupport::TrueColor);
+        let area = Rect { x: 0, y: 0, width: 80, height: 24 };
+        let mut buf = Buffer::empty(area);
+        let _ = render_frame(&mut buf, area, &book, &view, &theme, None);
+
+        let screen: String = (0..area.height).map(|y| row_text(&buf, area, y)).collect();
+        assert!(screen.contains("\u{256d}"));
+        assert!(screen.contains("\u{2570}"));
+        assert!(screen.contains("\u{256f}"));
+        assert!(screen.contains("quit"));
+        assert!(screen.contains("Esc or ? to close"));
     }
 }
