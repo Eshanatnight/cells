@@ -168,7 +168,9 @@ fn compute_column_widths(model: &Model, edits: &Edits, grid_width: i32) -> Vec<u
         .collect();
     let wanted = &wanted;
     let room = usize::try_from(grid_width.max(1)).unwrap_or(1);
-    let share = (room / COLUMN_WIDTH_SHARE).max(1);
+    // Reserve 1 cell for each column's trailing rule so N columns capped at
+    // `1 / COLUMN_WIDTH_SHARE` of the grid all fit without dropping the last.
+    let share = (room / COLUMN_WIDTH_SHARE).saturating_sub(1).max(1);
     let tight = share.clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH);
 
     let fit = |cap: usize| -> (Vec<usize>, usize) {
@@ -1253,13 +1255,23 @@ mod tests {
     #[test]
     fn widening_the_viewport_pulls_hidden_left_columns_back_into_view() {
         let mut session = Session::open("report.csv");
-        session.state.viewport = Viewport { data_rows: 20, grid_width: 80 };
+        // At 18 cells wide, five columns (minimum 3 + 1 rule each) cannot all fit.
+        session.state.viewport = Viewport { data_rows: 20, grid_width: 18 };
         session = session.apply(|state, grid| state.goto_address(grid, "E97:E107"));
         assert!(session.state.selection.col_scroll > 0);
 
-        session.state.viewport = Viewport { data_rows: 20, grid_width: 116 };
+        session.state.viewport = Viewport { data_rows: 20, grid_width: 96 };
         session = session.apply(ViewState::clamp_selection);
         assert_eq!(session.state.selection.col_scroll, 0);
+    }
+
+    #[test]
+    fn five_wide_columns_all_fit_when_grid_width_is_96() {
+        let mut session = Session::open("report.csv");
+        session.state.viewport = Viewport { data_rows: 20, grid_width: 96 };
+        let grid = session.grid();
+        let last = grid.last_visible_column(&session.state.selection, 96);
+        assert_eq!(last, 4);
     }
 
     #[test]
