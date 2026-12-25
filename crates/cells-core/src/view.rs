@@ -423,6 +423,18 @@ impl ViewState {
             }
             self.selection.col_scroll += 1;
         }
+        // Pull hidden columns back into view when the viewport widens (or
+        // after startup positioning ran against the default viewport width).
+        while self.selection.col_scroll > 0 {
+            let mut probe = self.selection;
+            probe.col_scroll -= 1;
+            if self.selection.col
+                > grid.last_visible_column(&probe, self.viewport.grid_width)
+            {
+                break;
+            }
+            self.selection.col_scroll -= 1;
+        }
         self
     }
 
@@ -1235,6 +1247,18 @@ mod tests {
         // Column A scrolls away like any other and comes back the same way.
         let session = session.apply(|state, grid| state.set_cursor(grid, 40, 0));
         assert_eq!(session.state.selection.col, 0);
+        assert_eq!(session.state.selection.col_scroll, 0);
+    }
+
+    #[test]
+    fn widening_the_viewport_pulls_hidden_left_columns_back_into_view() {
+        let mut session = Session::open("report.csv");
+        session.state.viewport = Viewport { data_rows: 20, grid_width: 80 };
+        session = session.apply(|state, grid| state.goto_address(grid, "E97:E107"));
+        assert!(session.state.selection.col_scroll > 0);
+
+        session.state.viewport = Viewport { data_rows: 20, grid_width: 116 };
+        session = session.apply(ViewState::clamp_selection);
         assert_eq!(session.state.selection.col_scroll, 0);
     }
 
