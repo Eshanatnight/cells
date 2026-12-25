@@ -4,6 +4,7 @@
 //! straight into it: a cell is a run of columns at a row, which is what the
 //! layout was describing all along.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use cells_core::model::Model;
@@ -20,6 +21,31 @@ use ratatui::style::{Color, Modifier, Style};
 use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr};
 
 const RULE: &str = "\u{2502}";
+
+/// Renders embedded newlines, tabs, and control characters visibly so
+/// single-line grid rows and status bars never collapse them silently.
+fn display_text(text: &str) -> Cow<'_, str> {
+    if !text.bytes().any(|byte| byte < 0x20 || byte == 0x7F) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    let _ = chars.next();
+                }
+                out.push('\u{21b5}');
+            }
+            '\n' => out.push('\u{21b5}'),
+            '\t' => out.push(' '),
+            c if c.is_control() => out.push('\u{fffd}'),
+            c => out.push(c),
+        }
+    }
+    Cow::Owned(out)
+}
 
 /// Terminal column width of `text`, matching how ratatui lays out cells.
 fn cell_width(text: &str) -> usize {
@@ -296,10 +322,11 @@ fn tail_by_width(text: &str, width: usize) -> &str {
 /// forty-character value stays readable in an eight-wide column.
 fn typed_body(input: &CellInput, width: usize) -> String {
     let head = input.text.get(..input.caret.min(input.text.len())).unwrap_or_default();
-    if cell_width(head) < width {
-        return fit_left_cells(&input.text, width);
+    let head_shown = display_text(head);
+    if cell_width(&head_shown) < width {
+        return fit_left_cells(&display_text(&input.text), width);
     }
-    fit_left_cells(tail_by_width(head, width), width)
+    fit_left_cells(tail_by_width(&head_shown, width), width)
 }
 
 /// The run of columns on screen, starting wherever the horizontal scroll left
@@ -341,7 +368,7 @@ fn measure_spill(
     value: &str,
 ) -> Spill {
     let mut spill = Spill { width: grid.column_width(col), columns: 0 };
-    let wanted = cell_width(value);
+    let wanted = cell_width(&display_text(value));
     if classify_cell(value) == CellType::Number || wanted <= spill.width {
         return spill;
     }
@@ -400,8 +427,8 @@ fn draw_grid_row(buf: &mut Buffer, area: Rect, sheet: &Sheet<'_>, row: usize, y:
         let inner = spill.width.max(1);
         let body = match state.input.as_ref() {
             Some(input) if typing => typed_body(input, inner),
-            _ if numeric => fit_right_cells(value, inner),
-            _ => fit_left_cells(value, inner),
+            _ if numeric => fit_right_cells(&display_text(value), inner),
+            _ => fit_left_cells(&display_text(value), inner),
         };
 
         let mut style = paint(theme, cell.foreground, cell.background);
@@ -707,7 +734,7 @@ fn draw_status_bar(
         String::new()
     } else {
         // The full, untruncated value: the reason no column ever needs widening.
-        grid.cell(state.selection.row, state.selection.col).to_owned()
+        display_text(grid.cell(state.selection.row, state.selection.col)).into_owned()
     };
 
     let mut x = put(
@@ -1213,5 +1240,28 @@ mod tests {
         assert_eq!(rule_positions(2), header_rules);
         assert_eq!(rule_positions(3), header_rules);
         assert_eq!(rule_positions(4), header_rules);
+    }
+
+    #[test]
+    fn embedded_newlines_and_tabs_render_visibly() {
+        assert_eq!(display_text("plain"), "plain");
+        assert_eq!(display_text("line one\nline two"), "line one\u{21b5}line two");
+        assert_eq!(display_text("line one\r\nline two"), "line one\u{21b5}line two");
+        assert_eq!(display_text("a\tb"), "a b");
+
+        let book = loaded_book(&[("nl.csv", "a,b\n\"one\ntwo\",ok\n")]);
+        let mut view = book.active_view();
+        view.viewport = compute_viewport(&book, &view, 60, 10);
+        view.selection.row = 1;
+        view.selection.col = 0;
+        let theme = default_theme(ColorSupport::TrueColor);
+        let area = Rect { x: 0, y: 0, width: 60, height: 10 };
+        let mut buf = Buffer::empty(area);
+        let _ = render_frame(&mut buf, area, &book, &view, &theme, None);
+
+        let row_line = row_text(&buf, area, 3);
+        assert!(row_line.contains("one\u{21b5}two"));
+        let status = row_text(&buf, area, area.height - 1);
+        assert!(status.contains("one\u{21b5}two"));
     }
 }
